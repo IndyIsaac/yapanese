@@ -2,6 +2,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, nativeImage, screen,
+  desktopCapturer, Notification,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -17,6 +18,8 @@ const { makeTrayIcon } = require('./icon');
 const { log, redact, reset: resetLog, FILE: LOG_FILE } = require('./log');
 const hotkeysModule = require('./hotkeys');
 const recorderModule = require('./recorder');
+const whisper = require('./whisper');
+const meetingModule = require('./meeting');
 
 let mainWindow = null;
 let hud = null;
@@ -379,7 +382,9 @@ let retranscribing = 0;
  * them starts or finishes.
  */
 function reportBusy() {
-  updater.setBusy(state !== 'idle' || !!installing || retranscribing > 0);
+  // A meeting in progress counts too: an automatic update restarting the app
+  // would end the recording halfway through the call.
+  updater.setBusy(state !== 'idle' || !!installing || retranscribing > 0 || !!meeting);
 }
 
 function setState(next, detail = {}) {
@@ -485,15 +490,18 @@ let trayMenuReady = null;
 
 function updateTray() {
   if (!tray) return;
-  tray.setImage(makeTrayIcon(state));
+  tray.setImage(makeTrayIcon(meeting && state === 'idle' ? 'recording' : state));
   tray.setToolTip(
     !ready ? 'Yapanese — setup not finished'
+      : meeting?.phase === 'recording' ? 'Yapanese — transcribing a meeting'
+      : meeting?.phase === 'finishing' ? 'Yapanese — finishing the meeting transcript'
       : state === 'recording' ? 'Yapanese — recording'
       : state === 'transcribing' ? 'Yapanese — transcribing'
       : 'Yapanese'
   );
-  if (trayMenuReady !== ready) {
-    trayMenuReady = ready;
+  const menuKey = `${ready}|${meeting?.phase || 'off'}`;
+  if (trayMenuReady !== menuKey) {
+    trayMenuReady = menuKey;
     tray.setContextMenu(buildTrayMenu());
   }
 }
@@ -517,6 +525,17 @@ function buildTrayMenu() {
       click: toggleRecording,
     },
     ...(ready ? [] : [{ label: 'Finish setup…', click: () => showMainWindow('setup') }]),
+    {
+      label: meeting?.phase === 'recording' ? 'Stop meeting transcription'
+        : meeting?.phase === 'finishing' ? 'Finishing meeting transcript…'
+        : 'Start meeting transcription',
+      enabled: ready && meeting?.phase !== 'finishing',
+      click: toggleMeeting,
+    },
+    { label: 'Open meeting transcripts', click: () => {
+      fs.mkdirSync(meetingsDir(), { recursive: true });
+      shell.openPath(meetingsDir());
+    } },
     { type: 'separator' },
     { label: 'History', click: () => showMainWindow('history') },
     { label: 'Settings', click: () => showMainWindow('settings') },
@@ -530,6 +549,140 @@ function buildTray() {
   tray.on('click', () => showMainWindow(ready ? 'history' : 'setup'));
   updateTray();   // builds the menu for the current readiness
 }
+
+
+// ---------------------------------------------------------------- meeting mode
+
+/**
+ * Meeting mode records the microphone ("Me") and everything the computer plays
+ * ("Them") in a hidden window, and transcribes it in segments as the meeting
+ * goes. Separate from dictation: the two can run at the same time.
+ *
+ * meeting = { phase: 'starting' | 'recording' | 'finishing', session, window }
+ */
+let meeting = null;
+
+function meetingsDir() {
+  return path.join(app.getPath('documents'), 'Yapanese Meetings');
+}
+
+function setMeeting(next) {
+  meeting = next;
+  reportBusy();
+  updateTray();
+}
+
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: true });
+  if (onClick) n.on('click', onClick);
+  n.show();
+}
+
+function toggleMeeting() {
+  if (!meeting) startMeeting();
+  else if (meeting.phase === 'recording' || meeting.phase === 'starting') stopMeeting();
+}
+
+function startMeeting() {
+  if (meeting || !ready) return;
+  const session = meetingModule.createSession({
+    outDir: meetingsDir(),
+    tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
+    log,
+    transcribeSegment: ({ wavPath, durationSeconds }) => whisper.transcribe({
+      wavPath, durationSeconds, settings: store.settings(), timestamps: true,
+    }),
+  });
+  const win = new BrowserWindow({
+    show: false,
+    skipTaskbar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Hidden windows are throttled by default, which would stall the audio.
+      backgroundThrottling: false,
+    },
+  });
+  setMeeting({ phase: 'starting', session, window: win });
+  log('meeting: starting —', session.filePath);
+  win.webContents.once('did-finish-load', () => {
+    win.webContents.send('meeting:start', { micDevice: store.settings().micDevice || null });
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'meeting.html'));
+}
+
+function stopMeeting() {
+  if (!meeting || meeting.phase === 'finishing') return;
+  setMeeting({ ...meeting, phase: 'finishing' });
+  log('meeting: stopping');
+  if (meeting.window && !meeting.window.isDestroyed()) {
+    meeting.window.webContents.send('meeting:stop');
+    // If the window never answers, finish with what has arrived.
+    meeting.stopTimer = setTimeout(() => finishMeeting(), 5000);
+  } else {
+    finishMeeting();
+  }
+}
+
+async function finishMeeting() {
+  const m = meeting;
+  if (!m || m.finished) return;
+  m.finished = true;
+  clearTimeout(m.stopTimer);
+  try { if (!m.window.isDestroyed()) m.window.destroy(); } catch {}
+
+  const result = await m.session.finish();
+  const durationMs = Date.now() - m.session.startedAt.getTime();
+  log('meeting: finished —', result.lineCount, 'lines,', result.segments, 'segments,',
+      result.failures, 'failed ->', result.filePath);
+
+  if (result.lineCount > 0) {
+    store.addEntry({
+      id: crypto.randomUUID(),
+      startedAt: m.session.startedAt.toISOString(),
+      durationMs,
+      text: result.text,
+      delivered: 'saved',
+      kind: 'meeting',
+      filePath: result.filePath,
+    });
+    mainWindow?.webContents.send('history:changed');
+    notify('Meeting transcript saved', path.basename(result.filePath),
+      () => shell.openPath(result.filePath));
+  } else {
+    notify('Meeting transcription stopped', result.failures
+      ? 'Nothing could be transcribed — check the log in Settings.'
+      : 'No speech was heard.');
+  }
+  setMeeting(null);
+}
+
+ipcMain.on('meeting:started', (_e, info) => {
+  if (!meeting) return;
+  log('meeting: recording —', JSON.stringify(info));
+  setMeeting({ ...meeting, phase: meeting.phase === 'finishing' ? 'finishing' : 'recording' });
+  const what = info.mic && info.system ? 'your mic and the call audio'
+    : info.mic ? 'your mic only — call audio could not be captured'
+    : 'the call audio only — your mic could not be opened';
+  notify('Meeting transcription on', `Recording ${what}. Stop it from the tray.`);
+});
+
+ipcMain.on('meeting:segment', (_e, { speaker, offsetMs, sampleRate, pcm }) => {
+  if (!meeting || meeting.finished) return;
+  meeting.session.addSegment({ speaker, offsetMs, sampleRate, pcm: Buffer.from(pcm) });
+});
+
+ipcMain.on('meeting:ended', () => finishMeeting());
+
+ipcMain.on('meeting:error', (_e, { message }) => {
+  log('meeting: error —', message);
+  notify('Meeting transcription failed', message);
+  if (meeting) finishMeeting();
+});
+
+ipcMain.handle('meeting:toggle', () => { toggleMeeting(); return meeting?.phase || 'off'; });
 
 // ---------------------------------------------------------------- pipeline
 
@@ -1073,6 +1226,13 @@ if (!app.requestSingleInstanceLock()) {
       log('permission requested:', permission, '->', granted ? 'granted' : 'denied');
       callback(granted);
     });
+    // Meeting mode asks for the screen only to get Windows loopback audio —
+    // what the computer is playing, i.e. the other people on the call.
+    session.defaultSession.setDisplayMediaRequestHandler((_req, callback) => {
+      desktopCapturer.getSources({ types: ['screen'] })
+        .then((sources) => callback({ video: sources[0], audio: 'loopback' }))
+        .catch((err) => { log('meeting: no screen source —', err.message); callback({}); });
+    });
     session.defaultSession.setPermissionCheckHandler((wc, permission) =>
       permission === 'media' || permission === 'audioCapture');
 
@@ -1114,6 +1274,13 @@ if (!app.requestSingleInstanceLock()) {
     if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
+
+    // Test hook (tools/test-meeting-e2e.js): run a meeting for N seconds.
+    const testSeconds = Number(process.env.YAPANESE_MEETING_TEST_SECONDS || 0);
+    if (testSeconds > 0 && state0.ready) {
+      startMeeting();
+      setTimeout(stopMeeting, testSeconds * 1000);
+    }
 
     const res = await setupHotkeys();
     if (!res.ok) {

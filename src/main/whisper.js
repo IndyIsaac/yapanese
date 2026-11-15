@@ -88,7 +88,7 @@ function resolveModel(settings) {
  * recording in memory to write it here cost about 275 MB an hour and put a
  * ceiling on how long anyone could talk.
  */
-async function transcribe({ wavPath, durationSeconds, settings, onProgress }) {
+async function transcribe({ wavPath, durationSeconds, settings, onProgress, timestamps = false }) {
   const exe = await locate('whisper-cli', settings.whisperPath);
   if (!exe) return { ok: false, error: 'whisper-cli was not found.', missing: 'engine' };
 
@@ -116,7 +116,9 @@ async function transcribe({ wavPath, durationSeconds, settings, onProgress }) {
     '-t', String(settings.threads || threadCount()),
     '-bo', String(preset.bestOf),
     '-bs', String(preset.beam),
-    '-nt',                       // no timestamps: we want plain text
+    // Dictation wants plain text; meeting mode asks for timestamps so the
+    // two speakers can be interleaved.
+    ...(timestamps ? [] : ['-nt']),
     '-np',                       // no progress banner on stdout
     // Auto-detection runs an extra encode pass over the whole window and,
     // on non-speech audio, happily picks a random language and returns
