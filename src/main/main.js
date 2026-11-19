@@ -20,6 +20,7 @@ const hotkeysModule = require('./hotkeys');
 const recorderModule = require('./recorder');
 const whisper = require('./whisper');
 const meetingModule = require('./meeting');
+const speakers = require('./speakers');
 
 let mainWindow = null;
 let hud = null;
@@ -564,7 +565,31 @@ function buildTray() {
  */
 let meeting = null;
 /** The last finished meeting, so the panel can keep showing it. */
-let lastMeeting = null;
+let lastMeeting = null;   // { session, entryId }
+
+/** The voiceprint model, loaded once. Missing on first use, it is downloaded in
+ *  the background and meetings label everyone "Them" until it arrives. */
+let voiceEmbedder = null;
+let voiceDownload = null;
+
+function voiceModelPath() {
+  return path.join(whisper.modelsDir(), setup.MODELS.speakers.file);
+}
+
+function ensureVoices() {
+  if (voiceEmbedder) return;
+  voiceEmbedder = speakers.createEmbedder(voiceModelPath(), log);
+  if (voiceEmbedder) { log('speakers: voiceprint model loaded'); return; }
+  if (voiceDownload || fs.existsSync(voiceModelPath())) return;
+  log('speakers: downloading the voiceprint model');
+  voiceDownload = setup.install({ extras: ['speakers'] }, { onLog: log })
+    .then((res) => {
+      log('speakers: download', res?.ok === false ? `failed — ${res.error}` : 'done');
+      voiceEmbedder = speakers.createEmbedder(voiceModelPath(), log);
+    })
+    .catch((err) => log('speakers: download failed —', err.message))
+    .finally(() => { voiceDownload = null; });
+}
 let meetingPanel = null;
 let panelExpandedHeight = 320;
 
@@ -589,9 +614,9 @@ function meetingSnapshot({ withLines = false } = {}) {
     phase,
     shortcut: meetingShortcut ? meetingShortcut.replace('Control', 'Ctrl').split('+') : null,
     startedAt: meeting ? meeting.session.startedAt.getTime() : null,
-    filePath: meeting ? meeting.session.filePath : lastMeeting?.filePath || null,
+    filePath: (meeting || lastMeeting)?.session.filePath || null,
   };
-  if (withLines) snap.lines = meeting ? meeting.session.lines() : lastMeeting?.lines || [];
+  if (withLines) snap.lines = (meeting || lastMeeting)?.session.lines() || [];
   return snap;
 }
 
@@ -647,10 +672,26 @@ function showMeetingPanel() {
 
 ipcMain.handle('meeting:get', () => meetingSnapshot({ withLines: true }));
 ipcMain.handle('meeting:open-file', () => {
-  const file = meeting?.session.filePath || lastMeeting?.filePath;
+  const file = (meeting || lastMeeting)?.session.filePath;
   return file ? shell.openPath(file) : 'no transcript yet';
 });
 ipcMain.on('meeting-panel:hide', () => meetingPanel?.hide());
+
+/** "Speaker 2" -> "Sarah", during the meeting or after it. Afterwards the saved
+ *  file is rewritten by the session and the history entry follows it. */
+ipcMain.handle('meeting:rename', (_e, { voice, name }) => {
+  const target = meeting || lastMeeting;
+  if (!target) return [];
+  const lines = target.session.rename(voice, name);
+  if (!meeting && lastMeeting?.entryId) {
+    try {
+      store.updateEntry(lastMeeting.entryId, { text: fs.readFileSync(lastMeeting.session.filePath, 'utf8') });
+      mainWindow?.webContents.send('history:changed');
+    } catch (err) { log('meeting: rename could not update history —', err.message); }
+  }
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
+  return lines;
+});
 ipcMain.on('meeting-panel:compact', (_e, on) => {
   if (!meetingPanel || meetingPanel.isDestroyed()) return;
   const [w, h] = meetingPanel.getSize();
@@ -688,6 +729,7 @@ function toggleMeeting() {
 
 function startMeeting() {
   if (meeting || !ready) return;
+  ensureVoices();
   const session = meetingModule.createSession({
     outDir: meetingsDir(),
     tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
@@ -696,8 +738,11 @@ function startMeeting() {
       if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
     },
     transcribeSegment: ({ wavPath, durationSeconds }) => whisper.transcribe({
-      wavPath, durationSeconds, settings: store.settings(), timestamps: true,
+      wavPath, durationSeconds, settings: store.settings(), timestamps: true, words: true,
     }),
+    // Read at call time, so a model that finishes downloading mid-meeting is
+    // used from then on.
+    embedVoice: (samples) => (voiceEmbedder ? voiceEmbedder.embed(samples) : null),
   });
   const win = new BrowserWindow({
     show: false,
@@ -747,13 +792,14 @@ async function finishMeeting() {
 
   // Nothing said: no file, and the panel goes back to "off" rather than
   // claiming something was saved.
-  lastMeeting = result.lineCount > 0 ? { filePath: result.filePath, lines: m.session.lines() } : null;
+  lastMeeting = result.lineCount > 0 ? { session: m.session, entryId: null } : null;
   if (!lastMeeting) {
     try { fs.rmSync(result.filePath, { force: true }); } catch {}
   }
   if (result.lineCount > 0) {
+    lastMeeting.entryId = crypto.randomUUID();
     store.addEntry({
-      id: crypto.randomUUID(),
+      id: lastMeeting.entryId,
       startedAt: m.session.startedAt.toISOString(),
       durationMs,
       text: result.text,
@@ -762,6 +808,8 @@ async function finishMeeting() {
       filePath: result.filePath,
     });
     mainWindow?.webContents.send('history:changed');
+    // The final pass may have corrected who said what.
+    if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', m.session.lines());
     if (!panelVisible()) {
       notify('Meeting transcript saved', path.basename(result.filePath),
         () => shell.openPath(result.filePath));
@@ -1359,6 +1407,8 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
 
     registerMeetingShortcut();
+    // Fetch the voiceprint model ahead of the first meeting rather than during it.
+    setTimeout(() => { if (ready) ensureVoices(); }, 5000);
     trayMenuReady = null;   // rebuild so the menu shows the shortcut
     updateTray();
 

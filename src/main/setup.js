@@ -80,6 +80,16 @@ const MODELS = {
     required: true,
     repo: 'ggml-org/whisper-vad',
   },
+  speakers: {
+    id: 'speakers',
+    label: 'Speaker voices model',
+    note: 'TitaNet-small. Tells the other people on a call apart in meeting mode. Downloaded by itself the first time it is needed.',
+    file: 'nemo_en_titanet_small.onnx',
+    bytes: 40257283,
+    sha256: 'ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e',
+    required: false,
+    repo: 'csukuangfj/speaker-embedding-models',
+  },
   fast: {
     id: 'fast',
     label: 'Fast model',

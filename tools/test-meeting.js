@@ -9,7 +9,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  parseTimestamped, shiftLines, mergeLines, formatTranscript, formatClock, meetingFileName, createSession, dropEchoes,
+  parseTimestamped, shiftLines, mergeLines, formatTranscript, formatClock, meetingFileName, createSession, dropEchoes, groupSentences, dropRepeats,
 } = require('../src/main/meeting');
 
 let failed = 0;
@@ -41,6 +41,33 @@ test('parses hours and drops non-speech annotations and blank text', () => {
   assert.deepEqual(parseTimestamped(out), [
     { startMs: 3727000, endMs: 3728000, text: 'Right.' },
   ]);
+});
+
+test('groupSentences rebuilds sentences from word timestamps, splitting at every full stop', () => {
+  const words = [
+    { startMs: 0, endMs: 400, text: 'Okay.' },
+    { startMs: 900, endMs: 1100, text: 'Let' },
+    { startMs: 1100, endMs: 1300, text: 'us' },
+    { startMs: 1300, endMs: 1700, text: 'start?' },
+    { startMs: 1800, endMs: 2100, text: 'Sure' },
+    // a long gap ends a sentence even without punctuation
+    { startMs: 4000, endMs: 4300, text: 'right' },
+    { startMs: 4300, endMs: 4600, text: 'now' },
+  ];
+  assert.deepEqual(groupSentences(words), [
+    { startMs: 0, endMs: 400, text: 'Okay.' },
+    { startMs: 900, endMs: 1700, text: 'Let us start?' },
+    { startMs: 1800, endMs: 2100, text: 'Sure' },
+    { startMs: 4000, endMs: 4600, text: 'right now' },
+  ]);
+});
+
+test('dropRepeats collapses whisper\'s repeat loops ("Okay. Okay. Okay.") to one', () => {
+  const s = (t, at) => ({ startMs: at, endMs: at + 300, text: t });
+  assert.deepEqual(
+    dropRepeats([s('Okay.', 0), s('Okay.', 300), s('okay', 600), s('Thanks everyone.', 900), s('Okay.', 2000)]).map((x) => x.text),
+    ['Okay.', 'Thanks everyone.', 'Okay.'],
+  );
 });
 
 test('shiftLines offsets times and tags the speaker', () => {
@@ -112,6 +139,26 @@ test('dropEchoes keeps a short real reply and ignores matches far apart in time'
   assert.equal(dropEchoes(lines).length, 3);
 });
 
+test('dropEchoes drops a misheard echo playing at the same moment, keeps a later partial reply', () => {
+  const lines = [
+    { startMs: 22000, endMs: 24500, text: 'Yes, finance signed it off.', speaker: 'Them' },
+    { startMs: 22100, endMs: 24400, text: 'yes finance side of off', speaker: 'Me' },
+    // Two seconds later, sharing some words: a real reply.
+    { startMs: 27000, endMs: 29000, text: 'Great, so finance is done then', speaker: 'Me' },
+  ];
+  assert.deepEqual(dropEchoes(lines).map((l) => `${l.speaker}@${l.startMs}`), ['Them@22000', 'Me@27000']);
+});
+
+test('dropEchoes drops a one-word echo heard inside a Them sentence at the same moment', () => {
+  const lines = [
+    { startMs: 3000, endMs: 6000, text: 'Okay, thanks everyone for joining.', speaker: 'Them' },
+    { startMs: 3100, endMs: 3600, text: 'OK.', speaker: 'Me' },   // whisper spells it either way
+    // Same word, but said well after the Them line ended: a real reply.
+    { startMs: 8000, endMs: 8400, text: 'Okay.', speaker: 'Me' },
+  ];
+  assert.deepEqual(dropEchoes(lines).map((l) => `${l.speaker}@${l.startMs}`), ['Them@3000', 'Me@8000']);
+});
+
 async function testAsync(name, fn) {
   try { await fn(); console.log('ok  ', name); }
   catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
@@ -132,9 +179,46 @@ await testAsync('session reports each segment\'s new lines, shifted and tagged',
   });
   await session.addSegment({ speaker: 'Them', offsetMs: 10000, pcm: Buffer.alloc(3200), sampleRate: 16000 });
   const res = await session.finish();
-  assert.deepEqual(seen, [{ startMs: 11000, endMs: 12000, text: 'Hello.', speaker: 'Them' }]);
+  assert.deepEqual(seen, [{ startMs: 11000, endMs: 12000, text: 'Hello.', speaker: 'Them', voice: null, label: 'Them' }]);
   assert.deepEqual(session.lines(), seen);
   assert.match(res.text, /\[0:00:11\] Them: Hello\./);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+await testAsync('session labels different voices, carries short lines, and renames', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-voices-'));
+  let view = [];
+  // A segment's "voice" is the constant value its samples hold.
+  const segment = (value, seconds) => {
+    const b = Buffer.alloc(16000 * 2 * seconds);
+    for (let i = 0; i < b.length; i += 2) b.writeInt16LE(value, i);
+    return b;
+  };
+  const whisperFor = {
+    3: '[00:00:00.000 --> 00:00:02.000]   Hello from the first person.\n[00:00:02.000 --> 00:00:02.300]   Okay.',
+    4: '[00:00:00.000 --> 00:00:02.500]   And this is somebody else.',
+  };
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 19, 11, 0),
+    transcribeSegment: async ({ durationSeconds }) => ({ ok: true, text: whisperFor[Math.round(durationSeconds)] }),
+    embedVoice: (samples) => (samples[0] > 0.2 ? Float32Array.of(0, 1, 0) : Float32Array.of(1, 0, 0)),
+    onLines: (lines) => { view = lines; },
+  });
+  await session.addSegment({ speaker: 'Them', offsetMs: 0, pcm: segment(3000, 3), sampleRate: 16000 });
+  assert.deepEqual(view.map((l) => l.label), ['Them', 'Them'], 'one voice so far reads as Them');
+  await session.addSegment({ speaker: 'Them', offsetMs: 5000, pcm: segment(12000, 4), sampleRate: 16000 });
+  assert.deepEqual(view.map((l) => l.label), ['Speaker 1', 'Speaker 1', 'Speaker 2']);
+  assert.ok(view.every((l) => !('print' in l)), 'voiceprints stay out of what the panel gets');
+
+  session.rename(2, 'Sarah');
+  const res = await session.finish();
+  assert.match(res.text, /Speaker 1: Hello from the first person\. Okay\./);
+  assert.match(res.text, /Sarah: And this is somebody else\./);
+  assert.match(fs.readFileSync(res.filePath, 'utf8'), /Sarah:/);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

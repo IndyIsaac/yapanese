@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('yapanese', {
   toggleMeeting: () => ipcRenderer.invoke('meeting:toggle'),
   getMeeting: () => ipcRenderer.invoke('meeting:get'),
   meetingOpenFile: () => ipcRenderer.invoke('meeting:open-file'),
+  meetingRename: (voice, name) => ipcRenderer.invoke('meeting:rename', { voice, name }),
   meetingPanelCompact: (on) => ipcRenderer.send('meeting-panel:compact', on),
   meetingPanelHide: () => ipcRenderer.send('meeting-panel:hide'),
 

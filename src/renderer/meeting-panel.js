@@ -53,17 +53,24 @@ function renderTranscript() {
     transcript.append(p);
     return;
   }
+  if (renaming) return;   // don't pull the box out from under the typing
   const sorted = [...lines].sort((a, b) => a.startMs - b.startMs);
   let said = null;
-  let speaker = null;
+  let current = null;
   for (const l of sorted) {
-    if (l.speaker !== speaker) {
-      speaker = l.speaker;
+    const label = l.label || l.speaker;
+    if (label !== current) {
+      current = label;
       const turn = document.createElement('div');
-      turn.className = `turn ${speaker === 'Me' ? 'me' : 'them'}`;
-      const who = document.createElement('span');
+      turn.className = `turn ${l.speaker === 'Me' ? 'me' : 'them'}`;
+      if (l.speaker === 'Them' && l.voice != null) turn.dataset.voice = String(((l.voice - 1) % 6) + 1);
+      const who = document.createElement(l.speaker === 'Them' && l.voice != null ? 'button' : 'span');
       who.className = 'who';
-      who.textContent = speaker;
+      who.textContent = label;
+      if (who.tagName === 'BUTTON') {
+        who.title = 'Click to name this person';
+        who.addEventListener('click', () => startRename(who, l.voice, label));
+      }
       said = document.createElement('span');
       said.className = 'said';
       turn.append(who, said);
@@ -72,6 +79,34 @@ function renderTranscript() {
     said.textContent += (said.textContent ? ' ' : '') + l.text;
   }
   if (nearBottom) transcript.scrollTop = transcript.scrollHeight;
+}
+
+let renaming = false;
+
+/** Swap the label for a text box; Enter saves, Escape cancels. The name sticks
+ *  to that voice for the rest of the meeting and in the saved file. */
+function startRename(button, voice, current) {
+  renaming = true;
+  const input = document.createElement('input');
+  input.className = 'rename';
+  input.value = /^Speaker \d+$|^Them$/.test(current) ? '' : current;
+  input.placeholder = 'Name';
+  input.maxLength = 60;
+  button.replaceWith(input);
+  input.focus();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    renaming = false;
+    if (save) lines = await api.meetingRename(voice, input.value);
+    renderTranscript();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
 }
 
 function applyState(s) {
