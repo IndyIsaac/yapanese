@@ -13,7 +13,9 @@ let filePath = null;
 let lines = [];
 let compact = false;
 
-const EMPTY_OFF = 'Press <b>Start</b> when your call begins, or <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>M</kbd> from anywhere. What you and the others say appears here as you talk.';
+let shortcut = null;
+const kbd = (keys) => keys.map((k) => `<kbd>${k}</kbd>`).join(' ');
+const emptyOff = () => `Press <b>Start</b> when your call begins${shortcut ? `, or ${kbd(shortcut)} from anywhere` : ''}. What you and the others say appears here as you talk.`;
 const EMPTY_ON = 'Listening… text appears a few seconds after each sentence.';
 
 function clock(ms) {
@@ -47,7 +49,7 @@ function renderTranscript() {
   if (!lines.length) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.innerHTML = phase === 'recording' || phase === 'starting' ? EMPTY_ON : EMPTY_OFF;
+    p.innerHTML = phase === 'recording' || phase === 'starting' ? EMPTY_ON : emptyOff();
     transcript.append(p);
     return;
   }
@@ -77,6 +79,7 @@ function applyState(s) {
   phase = s.phase;
   startedAt = s.startedAt || null;
   if (s.filePath) filePath = s.filePath;
+  if (s.shortcut) shortcut = s.shortcut;
   if (Array.isArray(s.lines)) lines = s.lines;
   else if (fresh) lines = [];
   renderHeader();

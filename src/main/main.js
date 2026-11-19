@@ -529,7 +529,7 @@ function buildTrayMenu() {
       label: meeting?.phase === 'recording' ? 'Stop meeting transcription'
         : meeting?.phase === 'finishing' ? 'Finishing meeting transcript…'
         : 'Start meeting transcription',
-      accelerator: MEETING_SHORTCUT,
+      ...(meetingShortcut ? { accelerator: meetingShortcut } : {}),
       enabled: ready && meeting?.phase !== 'finishing',
       click: toggleMeeting,
     },
@@ -568,12 +568,26 @@ let lastMeeting = null;
 let meetingPanel = null;
 let panelExpandedHeight = 320;
 
-const MEETING_SHORTCUT = 'Control+Alt+M';
+// The first of these that no other app has claimed becomes the shortcut.
+const MEETING_SHORTCUTS = ['Control+Alt+M', 'Control+Alt+Shift+M', 'Alt+Shift+M', 'Control+Alt+J'];
+let meetingShortcut = null;
+
+function registerMeetingShortcut() {
+  for (const combo of MEETING_SHORTCUTS) {
+    if (globalShortcut.register(combo, toggleMeeting)) {
+      meetingShortcut = combo;
+      log('meeting shortcut', combo, 'registered');
+      return;
+    }
+    log('meeting shortcut', combo, 'taken by another app');
+  }
+}
 
 function meetingSnapshot({ withLines = false } = {}) {
   const phase = meeting?.phase || (lastMeeting ? 'saved' : 'off');
   const snap = {
     phase,
+    shortcut: meetingShortcut ? meetingShortcut.replace('Control', 'Ctrl').split('+') : null,
     startedAt: meeting ? meeting.session.startedAt.getTime() : null,
     filePath: meeting ? meeting.session.filePath : lastMeeting?.filePath || null,
   };
@@ -731,7 +745,12 @@ async function finishMeeting() {
   log('meeting: finished —', result.lineCount, 'lines,', result.segments, 'segments,',
       result.failures, 'failed ->', result.filePath);
 
-  lastMeeting = { filePath: result.filePath, lines: m.session.lines() };
+  // Nothing said: no file, and the panel goes back to "off" rather than
+  // claiming something was saved.
+  lastMeeting = result.lineCount > 0 ? { filePath: result.filePath, lines: m.session.lines() } : null;
+  if (!lastMeeting) {
+    try { fs.rmSync(result.filePath, { force: true }); } catch {}
+  }
   if (result.lineCount > 0) {
     store.addEntry({
       id: crypto.randomUUID(),
@@ -1339,8 +1358,9 @@ if (!app.requestSingleInstanceLock()) {
     createHud();
     buildTray();
 
-    const shortcutOk = globalShortcut.register(MEETING_SHORTCUT, toggleMeeting);
-    log('meeting shortcut', MEETING_SHORTCUT, shortcutOk ? 'registered' : 'taken by another app');
+    registerMeetingShortcut();
+    trayMenuReady = null;   // rebuild so the menu shows the shortcut
+    updateTray();
 
     // The pill is meant to be there before the first shortcut is pressed —
     // its job is to tell you the app is alive and listening, which it cannot

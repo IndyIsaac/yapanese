@@ -704,7 +704,8 @@ recordBtn.addEventListener('click', () => api.toggleRecording());
 
 // Meeting mode: the button starts and stops it; the floating panel shows it.
 const meetingBtn = el('meeting-btn');
-function renderMeeting({ phase }) {
+function renderMeeting({ phase, shortcut }) {
+  meetingBtn.title = `Transcribe a meeting${shortcut ? ` (${shortcut.join('+')})` : ''}`;
   el('meeting-label').textContent = phase === 'recording' || phase === 'starting' ? 'Stop meeting'
     : phase === 'finishing' ? 'Saving…'
     : 'Meeting';
