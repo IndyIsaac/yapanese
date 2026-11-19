@@ -57,9 +57,16 @@ contextBridge.exposeInMainWorld('yapanese', {
   meetingEnded: () => ipcRenderer.send('meeting:ended'),
   meetingError: (message) => ipcRenderer.send('meeting:error', { message }),
 
+  // meeting mode controls (panel and main window)
+  toggleMeeting: () => ipcRenderer.invoke('meeting:toggle'),
+  getMeeting: () => ipcRenderer.invoke('meeting:get'),
+  meetingOpenFile: () => ipcRenderer.invoke('meeting:open-file'),
+  meetingPanelCompact: (on) => ipcRenderer.send('meeting-panel:compact', on),
+  meetingPanelHide: () => ipcRenderer.send('meeting-panel:hide'),
+
   // events
   on: (channel, handler) => {
-    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop'];
+    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines'];
     if (!allowed.includes(channel)) return () => {};
     const wrapped = (_e, payload) => handler(payload);
     ipcRenderer.on(channel, wrapped);

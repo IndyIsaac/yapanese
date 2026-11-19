@@ -42,6 +42,38 @@ function mergeLines(lines) {
   return [...lines].sort((a, b) => a.startMs - b.startMs);
 }
 
+const ECHO_WINDOW_MS = 4000;
+
+function words(text) {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Without headphones the microphone hears the call through the speakers, so
+ * the other side's words come back a second time as "Me". Echo cancellation
+ * catches some of it, not all. A Me line is an echo when most of its words were
+ * just said by Them, within a few seconds. Short lines ("Yes.") are only dropped
+ * when they match a Them line exactly, so a real one-word reply survives.
+ */
+function dropEchoes(lines) {
+  const them = lines.filter((l) => l.speaker === 'Them');
+  if (!them.length) return lines;
+  return lines.filter((l) => {
+    if (l.speaker !== 'Me') return true;
+    const near = them.filter((t) => t.startMs <= l.endMs + ECHO_WINDOW_MS
+                                 && t.endMs >= l.startMs - ECHO_WINDOW_MS);
+    if (!near.length) return true;
+    const mine = words(l.text);
+    if (mine.length < 3) {
+      const key = mine.join(' ');
+      return !near.some((t) => words(t.text).join(' ') === key);
+    }
+    const heard = new Set(near.flatMap((t) => words(t.text)));
+    const shared = mine.filter((w) => heard.has(w)).length;
+    return shared / mine.length < 0.7;
+  });
+}
+
 function formatClock(ms) {
   const total = Math.floor(ms / 1000);
   const h = Math.floor(total / 3600);
@@ -53,7 +85,7 @@ function formatClock(ms) {
 /** Consecutive lines from one speaker read as one turn. */
 function formatTranscript({ title, lines }) {
   const turns = [];
-  for (const l of mergeLines(lines)) {
+  for (const l of mergeLines(dropEchoes(lines))) {
     const last = turns[turns.length - 1];
     if (last && last.speaker === l.speaker) last.text += ` ${l.text}`;
     else turns.push({ speaker: l.speaker, startMs: l.startMs, text: l.text });
@@ -99,7 +131,9 @@ function wavBuffer(pcm, sampleRate) {
  *
  * transcribeSegment({ wavPath, durationSeconds }) -> { ok, text, error }
  */
-function createSession({ outDir, tempDir, transcribeSegment, now = () => new Date(), log = () => {} }) {
+function createSession({
+  outDir, tempDir, transcribeSegment, onLines = () => {}, now = () => new Date(), log = () => {},
+}) {
   const startedAt = now();
   const title = meetingTitle(startedAt);
   fs.mkdirSync(outDir, { recursive: true });
@@ -122,6 +156,7 @@ function createSession({ outDir, tempDir, transcribeSegment, now = () => new Dat
   return {
     filePath,
     startedAt,
+    lines: () => mergeLines(dropEchoes(lines)),
 
     addSegment({ speaker, offsetMs, pcm, sampleRate }) {
       const wavPath = path.join(tempDir, `seg-${startedAt.getTime()}-${++seq}-${speaker}.wav`);
@@ -136,8 +171,13 @@ function createSession({ outDir, tempDir, transcribeSegment, now = () => new Dat
             log('meeting: segment failed —', speaker, res.error);
             return;
           }
-          lines.push(...shiftLines(parseTimestamped(res.text), offsetMs, speaker));
+          const fresh = shiftLines(parseTimestamped(res.text), offsetMs, speaker);
+          if (!fresh.length) return;
+          lines.push(...fresh);
           write();
+          // The whole cleaned list, not just the new lines: a Them segment
+          // arriving late can turn an earlier Me line into a known echo.
+          try { onLines(mergeLines(dropEchoes(lines))); } catch (err) { log('meeting: onLines failed —', err.message); }
         } catch (err) {
           failures++;
           log('meeting: segment error —', err.message);
@@ -158,5 +198,5 @@ function createSession({ outDir, tempDir, transcribeSegment, now = () => new Dat
 
 module.exports = {
   parseTimestamped, shiftLines, mergeLines, formatClock, formatTranscript,
-  meetingFileName, meetingTitle, wavBuffer, createSession,
+  meetingFileName, meetingTitle, wavBuffer, createSession, dropEchoes,
 };

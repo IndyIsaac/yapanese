@@ -144,7 +144,7 @@ function createMainWindow() {
     minHeight: 480,
     show: false,
     backgroundColor: '#0b0b0c',
-    title: 'Yapanese',
+    title: app.isPackaged ? 'Yapanese' : 'Yapanese (test copy)',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
@@ -529,9 +529,11 @@ function buildTrayMenu() {
       label: meeting?.phase === 'recording' ? 'Stop meeting transcription'
         : meeting?.phase === 'finishing' ? 'Finishing meeting transcript…'
         : 'Start meeting transcription',
+      accelerator: MEETING_SHORTCUT,
       enabled: ready && meeting?.phase !== 'finishing',
       click: toggleMeeting,
     },
+    { label: 'Show meeting panel', click: showMeetingPanel },
     { label: 'Open meeting transcripts', click: () => {
       fs.mkdirSync(meetingsDir(), { recursive: true });
       shell.openPath(meetingsDir());
@@ -561,6 +563,90 @@ function buildTray() {
  * meeting = { phase: 'starting' | 'recording' | 'finishing', session, window }
  */
 let meeting = null;
+/** The last finished meeting, so the panel can keep showing it. */
+let lastMeeting = null;
+let meetingPanel = null;
+let panelExpandedHeight = 320;
+
+const MEETING_SHORTCUT = 'Control+Alt+M';
+
+function meetingSnapshot({ withLines = false } = {}) {
+  const phase = meeting?.phase || (lastMeeting ? 'saved' : 'off');
+  const snap = {
+    phase,
+    startedAt: meeting ? meeting.session.startedAt.getTime() : null,
+    filePath: meeting ? meeting.session.filePath : lastMeeting?.filePath || null,
+  };
+  if (withLines) snap.lines = meeting ? meeting.session.lines() : lastMeeting?.lines || [];
+  return snap;
+}
+
+function broadcastMeeting() {
+  const snap = meetingSnapshot();
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:state', snap);
+  mainWindow?.webContents.send('meeting:state', snap);
+}
+
+function panelVisible() {
+  return !!meetingPanel && !meetingPanel.isDestroyed() && meetingPanel.isVisible();
+}
+
+/** Small window that floats over the call: start/stop and the live text.
+ *  Shown without taking focus, so the meeting app keeps the keyboard. */
+function showMeetingPanel() {
+  if (meetingPanel && !meetingPanel.isDestroyed()) {
+    meetingPanel.showInactive();
+    return;
+  }
+  const w = 380;
+  const h = panelExpandedHeight;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const saved = store.settings().meetingPanelPosition;
+  const at = saved ? clampToDisplay(saved.x, saved.y, w, h) : { x: wa.x + wa.width - w - 16, y: wa.y + 16 };
+  meetingPanel = new BrowserWindow({
+    width: w, height: h, x: at.x, y: at.y,
+    minWidth: 300, minHeight: 50,
+    frame: false,
+    resizable: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: '#0b0b0c',
+    title: 'Meeting · Yapanese',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  meetingPanel.setAlwaysOnTop(true, 'floating');
+  meetingPanel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  meetingPanel.once('ready-to-show', () => meetingPanel?.showInactive());
+  meetingPanel.on('moved', () => {
+    const [x, y] = meetingPanel.getPosition();
+    store.updateSettings({ meetingPanelPosition: { x, y } });
+  });
+  meetingPanel.on('closed', () => { meetingPanel = null; });
+  meetingPanel.loadFile(path.join(__dirname, '..', 'renderer', 'meeting-panel.html'));
+}
+
+ipcMain.handle('meeting:get', () => meetingSnapshot({ withLines: true }));
+ipcMain.handle('meeting:open-file', () => {
+  const file = meeting?.session.filePath || lastMeeting?.filePath;
+  return file ? shell.openPath(file) : 'no transcript yet';
+});
+ipcMain.on('meeting-panel:hide', () => meetingPanel?.hide());
+ipcMain.on('meeting-panel:compact', (_e, on) => {
+  if (!meetingPanel || meetingPanel.isDestroyed()) return;
+  const [w, h] = meetingPanel.getSize();
+  if (on) {
+    panelExpandedHeight = Math.max(h, 160);
+    meetingPanel.setSize(w, 52);
+  } else {
+    meetingPanel.setSize(w, panelExpandedHeight);
+  }
+});
 
 function meetingsDir() {
   return path.join(app.getPath('documents'), 'Yapanese Meetings');
@@ -570,6 +656,7 @@ function setMeeting(next) {
   meeting = next;
   reportBusy();
   updateTray();
+  broadcastMeeting();
 }
 
 function notify(title, body, onClick) {
@@ -582,6 +669,7 @@ function notify(title, body, onClick) {
 function toggleMeeting() {
   if (!meeting) startMeeting();
   else if (meeting.phase === 'recording' || meeting.phase === 'starting') stopMeeting();
+  showMeetingPanel();
 }
 
 function startMeeting() {
@@ -590,6 +678,9 @@ function startMeeting() {
     outDir: meetingsDir(),
     tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
     log,
+    onLines: (lines) => {
+      if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
+    },
     transcribeSegment: ({ wavPath, durationSeconds }) => whisper.transcribe({
       wavPath, durationSeconds, settings: store.settings(), timestamps: true,
     }),
@@ -605,7 +696,9 @@ function startMeeting() {
       backgroundThrottling: false,
     },
   });
+  lastMeeting = null;
   setMeeting({ phase: 'starting', session, window: win });
+  showMeetingPanel();
   log('meeting: starting —', session.filePath);
   win.webContents.once('did-finish-load', () => {
     win.webContents.send('meeting:start', { micDevice: store.settings().micDevice || null });
@@ -638,6 +731,7 @@ async function finishMeeting() {
   log('meeting: finished —', result.lineCount, 'lines,', result.segments, 'segments,',
       result.failures, 'failed ->', result.filePath);
 
+  lastMeeting = { filePath: result.filePath, lines: m.session.lines() };
   if (result.lineCount > 0) {
     store.addEntry({
       id: crypto.randomUUID(),
@@ -649,8 +743,10 @@ async function finishMeeting() {
       filePath: result.filePath,
     });
     mainWindow?.webContents.send('history:changed');
-    notify('Meeting transcript saved', path.basename(result.filePath),
-      () => shell.openPath(result.filePath));
+    if (!panelVisible()) {
+      notify('Meeting transcript saved', path.basename(result.filePath),
+        () => shell.openPath(result.filePath));
+    }
   } else {
     notify('Meeting transcription stopped', result.failures
       ? 'Nothing could be transcribed — check the log in Settings.'
@@ -663,10 +759,10 @@ ipcMain.on('meeting:started', (_e, info) => {
   if (!meeting) return;
   log('meeting: recording —', JSON.stringify(info));
   setMeeting({ ...meeting, phase: meeting.phase === 'finishing' ? 'finishing' : 'recording' });
-  const what = info.mic && info.system ? 'your mic and the call audio'
-    : info.mic ? 'your mic only — call audio could not be captured'
-    : 'the call audio only — your mic could not be opened';
-  notify('Meeting transcription on', `Recording ${what}. Stop it from the tray.`);
+  // The panel shows that it is on; a notification is only worth it when one
+  // side could not be captured, because that changes what ends up written down.
+  if (!info.mic) notify('Meeting: your mic could not be opened', 'Only the call audio is being transcribed.');
+  else if (!info.system) notify('Meeting: call audio could not be captured', 'Only your mic is being transcribed.');
 });
 
 ipcMain.on('meeting:segment', (_e, { speaker, offsetMs, sampleRate, pcm }) => {
@@ -1205,6 +1301,9 @@ ipcMain.handle('setup:cancel', () => {
 // setIcon, which still showed the Electron logo. Packaging is the only fix,
 // and there the executable carries the icon itself. Must match build.appId.
 if (app.isPackaged) app.setAppUserModelId('dev.yapanese.app');
+// Running from source: its own taskbar identity, so it shows the Yapanese icon
+// and is not mistaken for the installed copy.
+else app.setAppUserModelId('dev.yapanese.app.test');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -1239,6 +1338,9 @@ if (!app.requestSingleInstanceLock()) {
     createMainWindow();
     createHud();
     buildTray();
+
+    const shortcutOk = globalShortcut.register(MEETING_SHORTCUT, toggleMeeting);
+    log('meeting shortcut', MEETING_SHORTCUT, shortcutOk ? 'registered' : 'taken by another app');
 
     // The pill is meant to be there before the first shortcut is pressed —
     // its job is to tell you the app is alive and listening, which it cannot

@@ -44,7 +44,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   if (!file) { console.log('FAIL: no transcript with a "Them:" line'); process.exit(1); }
   const text = fs.readFileSync(file, 'utf8');
   console.log(text);
-  const ok = /budget/i.test(text) && /thursday/i.test(text);
+  // Speaker bleed: the mic hears the speakers. Those lines must not come back as "Me".
+  const echoed = /\] Me: .*(budget|marketing)/i.test(text);
+  if (echoed) console.log('FAIL: the call audio was echoed back as Me');
+  const ok = /budget/i.test(text) && /thursday/i.test(text) && !echoed;
   console.log(ok ? 'PASS' : 'FAIL: expected words missing');
   process.exit(ok ? 0 : 1);
 })();

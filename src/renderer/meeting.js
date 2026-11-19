@@ -7,10 +7,11 @@
 const api = window.yapanese;
 
 const SAMPLE_RATE = 16000;
-const MIN_SEGMENT = 25 * SAMPLE_RATE;   // don't cut before this...
-const MAX_SEGMENT = 45 * SAMPLE_RATE;   // ...and always cut by this
+// Short segments so the panel shows text a few seconds after each sentence.
+const MIN_SEGMENT = 4 * SAMPLE_RATE;    // don't cut before this...
+const MAX_SEGMENT = 12 * SAMPLE_RATE;   // ...and always cut by this
 const QUIET_PEAK = 0.015;
-const QUIET_RUN = 0.4 * SAMPLE_RATE;    // this much quiet is a safe place to cut
+const QUIET_RUN = 0.3 * SAMPLE_RATE;    // this much quiet is a safe place to cut
 const SILENT_SEGMENT_PEAK = 0.01;       // a segment this quiet is not worth whisper's time
 
 let context = null;

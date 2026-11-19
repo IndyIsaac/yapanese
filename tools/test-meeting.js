@@ -9,7 +9,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  parseTimestamped, shiftLines, mergeLines, formatTranscript, formatClock, meetingFileName,
+  parseTimestamped, shiftLines, mergeLines, formatTranscript, formatClock, meetingFileName, createSession, dropEchoes,
 } = require('../src/main/meeting');
 
 let failed = 0;
@@ -88,5 +88,56 @@ test('meetingFileName is filesystem-safe and sortable', () => {
   assert.equal(meetingFileName(d), '2026-11-15 0905 Meeting.txt');
 });
 
+test('dropEchoes removes Me lines that repeat nearby Them speech (speaker bleed)', () => {
+  const lines = [
+    { startMs: 1000, endMs: 4000, text: 'The quarterly budget review is on Thursday.', speaker: 'Them' },
+    { startMs: 1300, endMs: 4200, text: 'The quarterly budget review is Thursday', speaker: 'Me' },
+    { startMs: 5000, endMs: 6000, text: 'Please bring the numbers.', speaker: 'Them' },
+    { startMs: 5200, endMs: 6100, text: 'Please bring the numbers.', speaker: 'Me' },
+    { startMs: 7000, endMs: 9000, text: 'Sure, I will send them tonight.', speaker: 'Me' },
+  ];
+  assert.deepEqual(dropEchoes(lines).map((l) => `${l.speaker}:${l.text}`), [
+    'Them:The quarterly budget review is on Thursday.',
+    'Them:Please bring the numbers.',
+    'Me:Sure, I will send them tonight.',
+  ]);
+});
+
+test('dropEchoes keeps a short real reply and ignores matches far apart in time', () => {
+  const lines = [
+    { startMs: 1000, endMs: 2000, text: 'Can you hear me?', speaker: 'Them' },
+    { startMs: 2500, endMs: 3000, text: 'Yes.', speaker: 'Me' },
+    { startMs: 60000, endMs: 62000, text: 'Can you hear me?', speaker: 'Me' },
+  ];
+  assert.equal(dropEchoes(lines).length, 3);
+});
+
+async function testAsync(name, fn) {
+  try { await fn(); console.log('ok  ', name); }
+  catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
+}
+
+(async () => {
+await testAsync('session reports each segment\'s new lines, shifted and tagged', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-meeting-'));
+  const seen = [];
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 19, 10, 0),
+    transcribeSegment: async () => ({ ok: true, text: '[00:00:01.000 --> 00:00:02.000]   Hello.' }),
+    onLines: (lines) => seen.splice(0, seen.length, ...lines),
+  });
+  await session.addSegment({ speaker: 'Them', offsetMs: 10000, pcm: Buffer.alloc(3200), sampleRate: 16000 });
+  const res = await session.finish();
+  assert.deepEqual(seen, [{ startMs: 11000, endMs: 12000, text: 'Hello.', speaker: 'Them' }]);
+  assert.deepEqual(session.lines(), seen);
+  assert.match(res.text, /\[0:00:11\] Them: Hello\./);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
+})();

@@ -702,6 +702,19 @@ function applyReadiness({ ready }) {
 
 recordBtn.addEventListener('click', () => api.toggleRecording());
 
+// Meeting mode: the button starts and stops it; the floating panel shows it.
+const meetingBtn = el('meeting-btn');
+function renderMeeting({ phase }) {
+  el('meeting-label').textContent = phase === 'recording' || phase === 'starting' ? 'Stop meeting'
+    : phase === 'finishing' ? 'Saving…'
+    : 'Meeting';
+  meetingBtn.disabled = phase === 'finishing';
+  meetingBtn.classList.toggle('btn-primary', phase === 'recording');
+}
+meetingBtn.addEventListener('click', () => api.toggleMeeting());
+api.on('meeting:state', renderMeeting);
+api.getMeeting().then(renderMeeting);
+
 // ------------------------------------------------------------------- nav
 
 document.querySelectorAll('.nav button').forEach((b) => {
