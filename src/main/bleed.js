@@ -47,10 +47,20 @@ const MIN_BLOCKS = 5;
 // 200 ms pieces and their median taken, which a short "yeah" does not move,
 // and the coupling is capped at that (25th percentile) plus PIECES_ALLOWANCE_DB.
 // The allowance is there because faint bleed near the noise floor reads a few
-// dB lower in 200 ms pieces than in whole blocks (up to ~5 dB on LibriSpeech);
-// without capture the whole-block figure is used, as before.
+// dB lower in 200 ms pieces than in whole blocks (up to ~5 dB on LibriSpeech).
+// So the cap is not only active under capture: on faint bleed it also lowers
+// the coupling by up to ~3 dB with nobody talking (LibriSpeech dumps: 7 of 10
+// lines in one run, 4 of 9 in another; fixture dumps unchanged), which lets a
+// faint bleed line through to the text filter now and then.
 const COUPLING_PERCENTILE = 0.25;
 const PIECE_FRAMES = 10;
+// The trade-off, measured (recorded dumps / reviewer's speaker model with a
+// 1 s "yeah" every 4 s at 15 dB over the bleed; headphones fine at all):
+//   allowance 4 dB: 1 faint bleed line leaks (to the text filter); back-channel 26/30 kept
+//   allowance 5 dB: no leak;                                         back-channel  2/30 kept
+//   allowance 6-7 dB: no leak;                                       back-channel  0/30 kept
+// 4 dB was chosen: a stray echo line is visible, a dropped sentence of the
+// user's is silent loss.
 const PIECES_ALLOWANCE_DB = 4;
 // The mic's resting level (room noise), subtracted before comparing.
 const NOISE_PERCENTILE = 0.2;
@@ -59,12 +69,14 @@ const NOISE_PERCENTILE = 0.2;
 // away with the bleed around it.
 const LOUDEST_FRAMES = 100;
 // Measured on this laptop (fixture and LibriSpeech meetings, six runs, ~120
-// bleed lines): bleed lines sit up to 8.6 dB above this coupling (11.1 in one
-// run with gaps in the mic levels; the text filter removes that one). What it
+// bleed lines): bleed lines sit up to 8.6 dB above this coupling without the
+// pieces cap. The cap (above) lowers the coupling on faint LibriSpeech bleed,
+// which puts one line at 11.1 dB (8.1 without the cap) and another at 13.1 in a
+// later run: those pass this margin and are left to the text filter. What it
 // costs: a voice talking over the call survives only when it is about 11 dB
 // louder than the bleed under it (5 dB over adds only ~6 dB of mic energy and
-// is dropped); in real recordings ~60-75% of lines survive at 10 dB over and
-// ~15% at 5 dB over. While the user back-channels steadily the coupling is
+// is dropped); in real recordings 54-90% of lines survive at 10 dB over and
+// ~15% (14-50%) at 5 dB over. While the user back-channels steadily the coupling is
 // capped by the pieces, which needs ~16 dB over the bleed instead. Level alone
 // cannot do better: bleed lines spread over ±7 dB around the coupling.
 const MARGIN_DB = 11;
