@@ -1,0 +1,105 @@
+'use strict';
+
+const { nextModeState, MODES } = require('./index');
+
+const DOWNLOADING = "Thai mode is downloading (2.5 GB). Using the standard model until it's ready.";
+const PROGRESS_EVERY_MS = 250;   // at most 4 progress broadcasts a second
+
+/**
+ * The language-mode switch. Electron-free: everything it touches is injected.
+ *
+ *   state() -> { mode, installed, downloading: null | { received, total }, error }
+ *   set(mode)  the user's choice (tray, panel, settings, pill)
+ *   resume()   at launch: warm Qwen, or pick up a download that never finished
+ *
+ * `installed` means Thai mode is ready (Qwen model and runtime on disk). A
+ * failed download leaves the mode saved and the engine on Whisper, with the
+ * reason in `error`; asking for Thai again, or the next launch, tries again.
+ * Switching to English mid-download lets the download finish (it is big) but
+ * the server is only started if Thai is still the mode when it lands.
+ */
+function createLanguageController({
+  getMode, saveMode, installed, downloadTotal = () => 0,
+  startQwen = () => {}, stopQwen = () => {}, runInstall,
+  notify = () => {}, log = () => {}, broadcast = () => {}, onChange = () => {}, now = Date.now,
+}) {
+  let downloading = null;
+  let error = null;
+  let steps = {};
+  let lastProgress = -Infinity;
+
+  const mode = () => (getMode() === 'th-en' ? 'th-en' : 'en');
+  const ready = () => !!(installed() || {}).qwen;
+
+  function state() {
+    return { mode: mode(), installed: ready(), downloading: downloading ? { ...downloading } : null, error };
+  }
+  function changed() {
+    try { broadcast(state()); } catch (err) { log('language: broadcast failed —', err.message); }
+    try { onChange(); } catch {}
+  }
+  const safe = (fn, what) => { try { return fn(); } catch (err) { log(`language: ${what} failed —`, err.message); } };
+
+  function onProgress(p) {
+    if (!downloading || !p) return;
+    const st = steps[p.id] || (steps[p.id] = { received: 0, total: 0 });
+    if (p.total) st.total = p.total;
+    if (p.phase === 'download') st.received = p.received;
+    else if (p.phase === 'done') st.received = st.total;
+    else return;
+    const received = Object.values(steps).reduce((n, x) => n + x.received, 0);
+    downloading = { received: Math.min(received, downloading.total), total: downloading.total };
+    const t = now();
+    if (t - lastProgress >= PROGRESS_EVERY_MS) { lastProgress = t; changed(); }
+  }
+
+  function finish(res) {
+    downloading = null;
+    steps = {};
+    if (res && res.ok && ready()) {
+      error = null;
+      log('language: Thai model installed');
+      if (mode() === 'th-en') safe(startQwen, 'starting Qwen');
+    } else {
+      error = (res && res.error) || 'the Thai model files are missing after the download';
+      log('language: Thai download failed —', error);
+      notify('error', `Thai mode could not finish downloading (${error}). Using the standard model. Turn Thai mode on again to retry.`);
+    }
+    changed();
+  }
+
+  function startDownload({ quiet = false } = {}) {
+    if (downloading) return;
+    downloading = { received: 0, total: downloadTotal() };
+    steps = {};
+    error = null;
+    if (!quiet) notify('warn', DOWNLOADING);
+    let run;
+    try { run = Promise.resolve(runInstall({ extras: ['qwen'] }, onProgress)); }
+    catch (err) { run = Promise.reject(err); }
+    run.then(finish, (err) => finish({ ok: false, error: err.message }));
+  }
+
+  function set(requested) {
+    if (!MODES.includes(requested)) return state();
+    const next = nextModeState(mode(), requested, installed(), { downloading: !!downloading });
+    if (requested !== mode()) saveMode(next.mode);
+    if (next.stopQwen) safe(stopQwen, 'stopping Qwen');
+    if (next.mode === 'th-en') {
+      if (next.download) startDownload();
+      else if (!downloading && ready()) safe(startQwen, 'starting Qwen');
+    }
+    changed();
+    return state();
+  }
+
+  function resume() {
+    if (mode() !== 'th-en') return;
+    if (ready()) safe(startQwen, 'starting Qwen');
+    else if (!error && !downloading) { startDownload({ quiet: true }); changed(); }
+  }
+
+  return { state, set, resume };
+}
+
+module.exports = { createLanguageController };

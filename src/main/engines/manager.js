@@ -43,15 +43,45 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     return engines[id];
   }
 
-  /** Create Parakeet early so its model load is not paid by the first dictation. */
-  function warm() {
-    if (setup.installed().parakeet) get('parakeet');
+  /** Create an engine early so its model load is not paid by the first use:
+   *  Parakeet by default, or Qwen (which also starts its server). A factory
+   *  that throws is logged and left for the Whisper fallback. */
+  function warm(id = 'parakeet') {
+    if (!setup.installed()[id]) return;
+    try { get(id); } catch (err) { log(`engine: ${id} could not be created —`, err.message); }
+  }
+
+  /** Close and forget one engine (leaving Thai mode frees the llama server). */
+  async function release(id) {
+    const e = engines[id];
+    delete engines[id];
+    if (e) await Promise.resolve(e.close()).catch(() => {});
+  }
+
+  function whisperOnly(failedId) {
+    return {
+      id: 'whisper',
+      async transcribe(req) {
+        if (!announced) {
+          announced = true;
+          try { notify(FALLBACK_NOTICE[failedId]); } catch {}
+        }
+        return { ...(await get('whisper').transcribe(req)), engine: 'whisper' };
+      },
+    };
   }
 
   function currentEngine() {
     const languageMode = (getSettings() || {}).languageMode || 'en';
     const id = pickEngine({ languageMode, installed: setup.installed() });
-    const primary = get(id);
+    let primary;
+    try { primary = get(id); }
+    catch (err) {
+      // A constructor that throws is the same as an engine that answers
+      // ok:false: dictation falls back to Whisper rather than failing.
+      log(`engine: ${id} could not be created (${err.message}); using whisper`);
+      return whisperOnly(id);
+    }
     if (id === 'whisper') {
       return {
         id,
@@ -81,7 +111,7 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     await Promise.all(open.map((e) => Promise.resolve(e.close()).catch(() => {})));
   }
 
-  return { currentEngine, warm, close };
+  return { currentEngine, warm, release, close };
 }
 
 module.exports = { createEngineManager };

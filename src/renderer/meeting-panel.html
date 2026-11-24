@@ -43,6 +43,15 @@
   body[data-phase="recording"] #toggle { background: var(--surface-3); color: var(--text); }
   body[data-phase="recording"] #toggle:hover { background: #2e2e33; }
   #toggle:disabled { opacity: .5; cursor: default; }
+  .seg { display: flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button {
+    height: 26px; padding: 0 9px; border-radius: 6px; background: transparent; color: var(--text-3);
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+  .seg.busy button[data-mode="th-en"] { opacity: .75; }
+  body.compact .seg { display: none; }
   .icon {
     width: 28px; height: 28px; border-radius: 6px; background: transparent; color: var(--text-3);
     display: grid; place-items: center;
@@ -92,6 +101,10 @@
   <span class="title">Meeting</span>
   <span class="time" id="time"></span>
   <span class="spacer"></span>
+  <span class="seg" id="lang" role="group" aria-label="Language">
+    <button type="button" data-mode="en" aria-pressed="true">EN</button>
+    <button type="button" data-mode="th-en" aria-pressed="false">ไทย+EN</button>
+  </span>
   <button id="toggle">Start</button>
   <button class="icon" id="compact" title="Collapse">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>

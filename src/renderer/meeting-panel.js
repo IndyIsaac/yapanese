@@ -131,6 +131,23 @@ $('compact').addEventListener('click', () => {
 $('close').addEventListener('click', () => api.meetingPanelHide());
 $('open').addEventListener('click', () => api.meetingOpenFile());
 
+// Language mode. Engine choice is made per segment in the main process, so a
+// switch mid-meeting applies from the next sentence and never splits one.
+function applyLanguage(st) {
+  for (const b of $('lang').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === st.mode));
+  const dl = st.downloading;
+  $('lang').classList.toggle('busy', !!dl);
+  const th = $('lang').querySelector('[data-mode="th-en"]');
+  th.title = dl ? `Downloading the Thai model… ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}%`
+    : st.error ? `Thai download failed: ${st.error}. Click to retry.`
+    : '';
+}
+for (const b of $('lang').querySelectorAll('button')) {
+  b.addEventListener('click', () => api.setLanguage(b.dataset.mode).then(applyLanguage));
+}
+api.on('language:state', applyLanguage);
+api.getLanguage().then(applyLanguage);
+
 api.on('meeting:state', applyState);
 api.on('meeting:lines', (all) => { lines = all; renderTranscript(); });
 setInterval(() => { if (phase === 'recording') renderHeader(); }, 1000);

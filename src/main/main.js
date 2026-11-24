@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
+const { createLanguageController } = require('./engines/language');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
 const { locate } = require('./tools');
 const setup = require('./setup');
@@ -501,7 +502,7 @@ function updateTray() {
       : state === 'transcribing' ? 'Yapanese — transcribing'
       : 'Yapanese'
   );
-  const menuKey = `${ready}|${meeting?.phase || 'off'}`;
+  const menuKey = `${ready}|${meeting?.phase || 'off'}|${languageMode()}`;
   if (trayMenuReady !== menuKey) {
     trayMenuReady = menuKey;
     tray.setContextMenu(buildTrayMenu());
@@ -536,6 +537,13 @@ function buildTrayMenu() {
       click: toggleMeeting,
     },
     { label: 'Show meeting panel', click: showMeetingPanel },
+    {
+      label: 'Language',
+      submenu: [
+        { label: 'English', type: 'radio', checked: languageMode() === 'en', click: () => language().set('en') },
+        { label: 'Thai + English', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
+      ],
+    },
     { label: 'Open meeting transcripts', click: () => {
       fs.mkdirSync(meetingsDir(), { recursive: true });
       shell.openPath(meetingsDir());
@@ -1071,6 +1079,8 @@ function announceRecovered(added) {
 ipcMain.handle('settings:get', () => store.settings());
 
 ipcMain.handle('settings:set', (_e, patch) => {
+  // The mode changes through language:set, which also starts or stops the engine.
+  if ('languageMode' in patch) { patch = { ...patch }; delete patch.languageMode; }
   const next = store.updateSettings(patch);
   if ('combo' in patch) {
     const name = hotkeys?.setCombo(patch.combo);
@@ -1352,12 +1362,76 @@ ipcMain.handle('update:download', () => updater.download());
 ipcMain.handle('update:install', () => updater.install());
 
 /** Clicking the pill opens the transcript it is telling you about. */
+// ------------------------------------------------------------ language mode
+
+const languageMode = () => (store.settings().languageMode === 'th-en' ? 'th-en' : 'en');
+
+// Qwen's model alone is 2.5 GB; the llama runtime is extra. The runtime's size
+// depends on the GPU, which is detected once, so until then assume the small one.
+let llamaBytes = setup.RUNTIMES.llama.cpu.reduce((n, a) => n + a.bytes, 0);
+
+function qwenDownloadBytes() {
+  const p = setup.paths();
+  const modelThere = fs.existsSync(p.qwenModel) && fs.existsSync(p.qwenMmproj);
+  const runtimeThere = fs.existsSync(path.join(p.llamaDir, 'llama-server.exe'));
+  return (modelThere ? 0 : setup.MODELS.qwen.bytes) + (runtimeThere ? 0 : llamaBytes);
+}
+
+function sendLanguageState(st) {
+  hud?.webContents.send('language:state', st);
+  mainWindow?.webContents.send('language:state', st);
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('language:state', st);
+}
+
+let languageController = null;
+function language() {
+  if (!languageController) {
+    setup.runtimeAssets().then((a) => { llamaBytes = a.reduce((n, x) => n + x.bytes, 0); }).catch(() => {});
+    languageController = createLanguageController({
+      getMode: languageMode,
+      saveMode: (mode) => store.updateSettings({ languageMode: mode }),
+      installed: () => setup.installed(),
+      downloadTotal: qwenDownloadBytes,
+      startQwen: () => engines().warm('qwen'),
+      stopQwen: () => engines().release('qwen'),
+      // A Thai download waits for the slot (e.g. a background Parakeet
+      // download) rather than failing the user's switch.
+      runInstall: (opts, onProgress) => withInstallSlot((controller) =>
+        setup.install(opts, { signal: controller.signal, onLog: log, onProgress })),
+      notify: (kind, message) => mainWindow?.webContents.send('toast', { kind, message }),
+      log,
+      broadcast: sendLanguageState,
+      onChange: () => { trayMenuReady = null; updateTray(); },
+    });
+  }
+  return languageController;
+}
+
+ipcMain.handle('language:get', () => language().state());
+ipcMain.handle('language:set', (_e, mode) => language().set(mode));
+
 ipcMain.on('hud:open', () => showMainWindow('history'));
 
 // ------------------------------------------------------------------ setup
 
 /** The install in flight, so the Cancel button has something to pull. */
 let installing = null;
+let installingDone = Promise.resolve();
+
+/** Run `fn` holding the one install slot, waiting its turn if another
+ *  install (say the background Parakeet download) has it. Setting the slot
+ *  straight after the wait, with no await between, is what keeps two waiters
+ *  from both getting it. */
+async function withInstallSlot(fn) {
+  while (installing) await installingDone;
+  const controller = new AbortController();
+  let release;
+  installing = controller;
+  installingDone = new Promise((r) => { release = r; });
+  reportBusy();
+  try { return await fn(controller); }
+  finally { installing = null; reportBusy(); release(); }
+}
 
 // Goes through refreshReadiness so that prerequisites installed by hand,
 // while the app was already running, lift the gate on the next look.
@@ -1366,10 +1440,7 @@ ipcMain.handle('setup:inspect', () => refreshReadiness());
 ipcMain.handle('setup:install', async (_e, choice) => {
   if (installing) return { ok: false, error: 'An install is already running.' };
 
-  const controller = new AbortController();
-  installing = controller;
-  reportBusy();
-  try {
+  return withInstallSlot(async (controller) => {
     const res = await setup.install(choice, {
       signal: controller.signal,
       onLog: (line) => log(line),
@@ -1380,10 +1451,7 @@ ipcMain.handle('setup:install', async (_e, choice) => {
     // This is also what lifts the recording gate, so a finished setup works
     // immediately instead of needing a restart.
     return { ...res, state: await refreshReadiness() };
-  } finally {
-    installing = null;
-    reportBusy();
-  }
+  });
 });
 
 // Parakeet is the preferred English engine but never a requirement: Whisper
@@ -1393,13 +1461,13 @@ ipcMain.handle('setup:install', async (_e, choice) => {
 function ensureParakeet() {
   if (installing || setup.installed().parakeet) return;
   log('parakeet: downloading the English model in the background');
-  const controller = new AbortController();
-  installing = controller;
-  reportBusy();
-  setup.install({ extras: ['parakeet'] }, { signal: controller.signal, onLog: log })
-    .then((res) => log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done'))
-    .catch((err) => log('parakeet: download failed —', err.message))
-    .finally(() => { installing = null; reportBusy(); });
+  withInstallSlot((controller) => setup.install({ extras: ['parakeet'] }, { signal: controller.signal, onLog: log }))
+    .then((res) => {
+      log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done');
+      // Warm it now so the first dictation after a late install is not cold.
+      if (res?.ok !== false && languageMode() === 'en') engines().warm();
+    })
+    .catch((err) => log('parakeet: download failed —', err.message));
 }
 
 ipcMain.handle('setup:cancel', () => {
@@ -1502,6 +1570,7 @@ if (!app.requestSingleInstanceLock()) {
     if (state0.ready) {
       ensureParakeet();
       engines().warm(); // Parakeet's model load happens now, not on the first dictation
+      language().resume(); // Thai mode: warm Qwen, or pick up an unfinished download
     }
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');

@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS = {
   showIndicator: true,        // keep the dictation pill on screen when idle
   hudPosition: null,          // {x, y} once the user has dragged it somewhere
   language: 'en',
+  languageMode: 'en',         // 'en' | 'th-en' — which speech engine serves dictation and meetings
   threads: 0,                 // 0 = derive from CPU count
   model: '',                  // '' = the preset's model
   whisperPath: '',            // '' = resolve from PATH / LOCALAPPDATA

@@ -539,6 +539,31 @@ function endDrag(pointerId) {
   if (!movedWhileDown) api.hudOpen();
 }
 
+// The language badge: a click while idle flips English <-> Thai + English.
+// Its pointer events stop here so pressing it neither starts a drag nor, on
+// release, counts as a click on the pill (which opens the history).
+const langBadge = document.getElementById('lang');
+let languageMode = 'en';
+function applyLanguage(st) {
+  languageMode = st.mode === 'th-en' ? 'th-en' : 'en';
+  langBadge.textContent = languageMode === 'th-en' ? 'TH' : 'EN';
+  const dl = st.downloading;
+  langBadge.title = languageMode === 'th-en'
+    ? (dl ? 'Language: Thai + English (downloading the Thai model, standard model for now). Click to switch.'
+          : 'Language: Thai + English. Click to switch.')
+    : 'Language: English. Click to switch.';
+}
+for (const type of ['pointerdown', 'pointerup', 'pointercancel']) {
+  langBadge.addEventListener(type, (e) => e.stopPropagation());
+}
+langBadge.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (pill.dataset.state !== 'idle') return;
+  api.setLanguage(languageMode === 'en' ? 'th-en' : 'en').then(applyLanguage);
+});
+api.on('language:state', applyLanguage);
+api.getLanguage().then(applyLanguage);
+
 pill.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   // A press arriving while one is already in flight — a second button, a

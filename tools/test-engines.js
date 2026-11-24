@@ -14,7 +14,7 @@ function test(name, fn) {
   catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
 }
 
-const { pickEngine } = require('../src/main/engines');
+const { pickEngine, nextModeState } = require('../src/main/engines');
 const { createWhisperEngine } = require('../src/main/engines/whisper');
 const { createParakeetEngine, tokensToWords } = require('../src/main/engines/parakeet');
 const { createQwenEngine, parseQwenOutput } = require('../src/main/engines/qwen');
@@ -79,6 +79,26 @@ test('the Qwen engine has the engine shape', () => {
   assert.equal(e.running(), false);
 });
 
+
+test('nextModeState: Thai on without Qwen installed starts the download and stays on Whisper', () => {
+  assert.deepEqual(nextModeState('en', 'th-en', { qwen: false }), { mode: 'th-en', engine: 'whisper', download: 'qwen' });
+});
+test('nextModeState: Thai on with Qwen installed uses it at once', () => {
+  assert.deepEqual(nextModeState('en', 'th-en', { qwen: true }), { mode: 'th-en', engine: 'qwen', download: null });
+});
+test('nextModeState: back to English stops Qwen and returns to Parakeet', () => {
+  assert.deepEqual(nextModeState('th-en', 'en', { parakeet: true }), { mode: 'en', engine: 'parakeet', download: null, stopQwen: true });
+});
+test('nextModeState: a failed download is retried by asking for Thai again, and the engine stays Whisper', () => {
+  assert.deepEqual(nextModeState('th-en', 'th-en', { qwen: false }), { mode: 'th-en', engine: 'whisper', download: 'qwen' });
+});
+test('nextModeState: no second download while one is running', () => {
+  assert.deepEqual(nextModeState('th-en', 'th-en', { qwen: false }, { downloading: true }), { mode: 'th-en', engine: 'whisper', download: null });
+});
+test('nextModeState: an invalid mode changes nothing', () => {
+  assert.deepEqual(nextModeState('th-en', 'fr', { qwen: true }), { mode: 'th-en', engine: 'qwen', download: null });
+  assert.deepEqual(nextModeState('en', undefined, { parakeet: false }), { mode: 'en', engine: 'whisper', download: null });
+});
 (async () => {
   // --- engine manager: lazy engines, per-call choice, Whisper fallback ---
   const { createEngineManager } = require('../src/main/engines/manager');
@@ -167,6 +187,165 @@ test('the Qwen engine has the engine shape', () => {
     const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
     assert.equal(r.engine, 'whisper');
     assert.match(state.toasts[0], /Thai/);
+  });
+  await mgrTest('manager: a factory that throws falls back to Whisper instead of escaping', async () => {
+    const { state, engines } = rig({});
+    const mgr = createEngineManager({
+      getSettings: () => ({ languageMode: 'en' }),
+      setup: { installed: () => ({ parakeet: true }), paths: () => ({}) },
+      log: (...a) => state.logs.push(a.join(' ')),
+      notify: (m) => state.toasts.push(m),
+      factories: { parakeet: () => { throw new Error('ctor boom'); }, qwen: () => engines.qwen, whisper: () => engines.whisper },
+    });
+    mgr.warm();   // must not throw either
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'whisper');
+    assert.equal(r.text, 'w');
+    assert.ok(state.logs.some((l) => /ctor boom/.test(l)));
+    assert.equal(state.toasts.length, 1);
+  });
+  await mgrTest('manager: warm(qwen) starts Qwen; release(qwen) closes it and a later use makes a fresh one', async () => {
+    const { state, engines, mgr } = rig({ mode: 'th-en' });
+    mgr.warm('qwen');
+    assert.equal(engines.qwen.started, 1);
+    await mgr.release('qwen');
+    assert.equal(engines.qwen.closed, 1);
+    mgr.warm('qwen');
+    assert.equal(state.made.filter((m) => m[0] === 'qwen').length, 2);
+  });
+  await mgrTest('manager: warm(qwen) does nothing when Qwen is not installed', async () => {
+    const { state, mgr } = rig({ mode: 'th-en', installed: { parakeet: true, qwen: false } });
+    mgr.warm('qwen');
+    assert.equal(state.made.length, 0);
+  });
+
+  // --- language controller: the switch, the download and its failure ---
+  const { createLanguageController } = require('../src/main/engines/language');
+  const langRig = ({ mode = 'en', qwen = false, total = 1000 } = {}) => {
+    const s = { mode, qwen, saved: [], toasts: [], events: [], calls: [], installs: [], changes: 0, t: 0 };
+    const ctl = createLanguageController({
+      getMode: () => s.mode,
+      saveMode: (m) => { s.mode = m; s.saved.push(m); },
+      installed: () => ({ parakeet: true, qwen: s.qwen }),
+      downloadTotal: () => total,
+      startQwen: () => s.calls.push('start'),
+      stopQwen: () => s.calls.push('stop'),
+      runInstall: (opts, onProgress) => new Promise((resolve, reject) => {
+        s.installs.push({ opts, onProgress, resolve, reject });
+      }),
+      notify: (kind, message) => s.toasts.push([kind, message]),
+      log: () => {},
+      broadcast: (st) => s.events.push(st),
+      onChange: () => s.changes++,
+      now: () => s.t,
+    });
+    return { s, ctl };
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  await mgrTest('language: Thai on without Qwen saves the mode, downloads, toasts, and starts Qwen when done', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en');
+    assert.deepEqual(s.saved, ['th-en']);
+    assert.deepEqual(s.installs[0].opts, { extras: ['qwen'] });
+    assert.deepEqual(s.toasts, [['warn', "Thai mode is downloading (2.5 GB). Using the standard model until it's ready."]]);
+    assert.deepEqual(ctl.state().downloading, { received: 0, total: 1000 });
+    assert.equal(ctl.state().installed, false);
+    s.qwen = true; s.installs[0].resolve({ ok: true });
+    await tick();
+    assert.deepEqual(s.calls, ['start']);
+    assert.equal(ctl.state().downloading, null);
+    assert.equal(ctl.state().installed, true);
+    assert.equal(ctl.state().error, null);
+    assert.ok(s.changes >= 2, 'tray told');
+  });
+  await mgrTest('language: a failed download keeps the mode, reports the error once, and asking again retries', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en');
+    s.installs[0].resolve({ ok: false, error: 'network down' });
+    await tick();
+    assert.equal(ctl.state().mode, 'th-en');
+    assert.equal(ctl.state().error, 'network down');
+    assert.equal(ctl.state().downloading, null);
+    assert.deepEqual(s.calls, []);
+    assert.equal(s.toasts.length, 2);
+    assert.match(s.toasts[1][1], /network down/);
+    assert.equal(s.toasts[1][0], 'error');
+    ctl.set('th-en');
+    assert.equal(s.installs.length, 2, 'retried');
+    assert.equal(ctl.state().error, null, 'error cleared while retrying');
+  });
+  await mgrTest('language: a download that throws is a failure too', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en');
+    s.installs[0].reject(new Error('disk full'));
+    await tick();
+    assert.equal(ctl.state().error, 'disk full');
+  });
+  await mgrTest('language: switching to English mid-download lets it finish but does not start Qwen', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en');
+    ctl.set('en');
+    assert.equal(ctl.state().mode, 'en');
+    assert.deepEqual(s.saved, ['th-en', 'en']);
+    assert.ok(ctl.state().downloading, 'still downloading');
+    s.qwen = true; s.installs[0].resolve({ ok: true });
+    await tick();
+    assert.ok(!s.calls.includes('start'));
+    assert.equal(ctl.state().installed, true);
+  });
+  await mgrTest('language: Thai on twice during a download does not start a second one', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en'); ctl.set('th-en');
+    assert.equal(s.installs.length, 1);
+    assert.equal(s.toasts.length, 1);
+  });
+  await mgrTest('language: Thai on with Qwen installed starts it without a download; English stops it', async () => {
+    const { s, ctl } = langRig({ qwen: true });
+    ctl.set('th-en');
+    assert.equal(s.installs.length, 0);
+    assert.deepEqual(s.calls, ['start']);
+    assert.equal(s.toasts.length, 0);
+    ctl.set('en');
+    assert.deepEqual(s.calls, ['start', 'stop']);
+  });
+  await mgrTest('language: an invalid mode is ignored', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('fr');
+    assert.deepEqual(s.saved, []);
+    assert.equal(ctl.state().mode, 'en');
+  });
+  await mgrTest('language: launch resume warms Qwen, resumes a missing download, and skips after an error', async () => {
+    let r = langRig({ mode: 'th-en', qwen: true });
+    r.ctl.resume();
+    assert.deepEqual(r.s.calls, ['start']);
+    r = langRig({ mode: 'th-en', qwen: false });
+    r.ctl.resume();
+    assert.equal(r.s.installs.length, 1);
+    assert.equal(r.s.toasts.length, 0, 'quiet at launch');
+    r.s.installs[0].resolve({ ok: false, error: 'x' });
+    await tick();
+    r.ctl.resume();
+    assert.equal(r.s.installs.length, 1, 'no retry loop after an error');
+    r = langRig({ mode: 'en' });
+    r.ctl.resume();
+    assert.equal(r.s.installs.length + r.s.calls.length, 0);
+  });
+  await mgrTest('language: progress is summed across steps, capped at the total, and broadcast at most 4 times a second', async () => {
+    const { s, ctl } = langRig({ total: 1000 });
+    ctl.set('th-en');
+    const before = s.events.length;
+    const { onProgress } = s.installs[0];
+    onProgress({ id: 'qwen', phase: 'download', received: 100, total: 800 });
+    s.t = 100; onProgress({ id: 'qwen', phase: 'download', received: 200, total: 800 });
+    s.t = 200; onProgress({ id: 'qwen', phase: 'download', received: 300, total: 800 });
+    assert.equal(s.events.length - before, 1, 'throttled');
+    assert.equal(ctl.state().downloading.received, 300, 'state is always current');
+    s.t = 400; onProgress({ id: 'qwen', phase: 'done' });
+    s.t = 800; onProgress({ id: 'llama', phase: 'download', received: 150, total: 200 });
+    assert.equal(ctl.state().downloading.received, 950);
+    s.t = 1200; onProgress({ id: 'llama', phase: 'download', received: 9999, total: 200 });
+    assert.equal(ctl.state().downloading.received, 1000);
   });
   await mgrTest('manager: a thrown engine counts as a failure; Whisper failing is returned as is', async () => {
     const p = fake('parakeet', () => { throw new Error('crash'); });
