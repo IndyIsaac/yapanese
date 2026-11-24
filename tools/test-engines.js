@@ -90,6 +90,32 @@ test('the Parakeet engine has the engine shape', () => {
     await bad.close();
   }
 
+  // A worker that dies mid-request fails what was pending (no hang), and the next call respawns.
+  {
+    const os = require('node:os');
+    const mark = path.join(os.tmpdir(), `yap-crashy-${process.pid}.marker`);
+    try { fs.unlinkSync(mark); } catch {}
+    const eng = createParakeetEngine('unused', { workerPath: path.join(__dirname, 'fixtures', 'crashy-engine-worker.js') });
+    try {
+      const hang = new Promise((r) => setTimeout(() => r({ hung: true }), 5000));
+      const [a, b] = await Promise.race([Promise.all([
+        eng.transcribe({ wavPath: mark }), eng.transcribe({ wavPath: mark }),
+      ]), hang.then((h) => [h, h])]);
+      assert.ok(!a.hung, 'pending request hung after worker death');
+      assert.equal(a.ok, false);
+      assert.match(a.error, /exited/);
+      assert.equal(b.ok, false);
+      const c = await eng.transcribe({ wavPath: mark });
+      assert.equal(c.ok, true, c.error);
+      assert.equal(c.text, 'hello there friend');
+      const d = await eng.transcribe({ wavPath: mark });
+      assert.equal(d.ok, true, 'respawned worker keeps serving');
+      console.log('ok   a worker that dies mid-request fails pending calls and the next call respawns');
+    } catch (err) { failed++; console.log('FAIL worker death\n     ', err.message); }
+    await eng.close();
+    try { fs.unlinkSync(mark); } catch {}
+  }
+
   const pDir = process.env.YAPANESE_PARAKEET_DIR;
   const bDir = process.env.YAPANESE_BENCH_DIR;
   if (!pDir || !bDir) {

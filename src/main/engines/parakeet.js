@@ -37,42 +37,46 @@ function tokensToWords(tokens, timestamps) {
  * requests are answered by id. If the worker dies, pending requests fail and
  * the next transcribe starts a fresh worker.
  */
-function createParakeetEngine(modelDir) {
-  let worker = null;
-  let ready = null; // promise: resolves when the worker has loaded the model
+function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'parakeet-worker.js') } = {}) {
+  // One record per worker life: its own pending requests, so a stale worker's
+  // late exit can never fail a newer worker's requests.
+  let cur = null; // { w, pending, ready }
   let nextId = 1;
-  const pending = new Map();
   let closed = false;
 
-  function failAll(error) {
-    for (const [, p] of pending) p.resolve({ ok: false, error });
-    pending.clear();
+  function failAll(rec, error) {
+    for (const [, p] of rec.pending) p.resolve({ ok: false, error });
+    rec.pending.clear();
+  }
+
+  function retire(rec) {
+    if (cur === rec) cur = null;
   }
 
   function spawn() {
-    const w = new Worker(path.join(__dirname, 'parakeet-worker.js'));
-    worker = w;
-    ready = new Promise((resolve) => {
-      const onMsg = (msg) => {
+    const w = new Worker(workerPath);
+    const rec = { w, pending: new Map(), ready: null };
+    cur = rec;
+    rec.ready = new Promise((resolve) => {
+      w.on('message', (msg) => {
         if (msg.type === 'ready') resolve({ ok: true });
         else if (msg.type === 'load-error') resolve({ ok: false, error: msg.error });
-        else if (pending.has(msg.id)) {
-          const p = pending.get(msg.id);
-          pending.delete(msg.id);
+        else if (rec.pending.has(msg.id)) {
+          const p = rec.pending.get(msg.id);
+          rec.pending.delete(msg.id);
           p.resolve(msg);
         }
-      };
-      w.on('message', onMsg);
+      });
       const die = (error) => {
-        if (worker === w) { worker = null; ready = null; }
+        retire(rec);
         resolve({ ok: false, error });
-        failAll(error);
+        failAll(rec, error);
       };
       w.on('error', (err) => die(`Parakeet worker failed: ${err.message}`));
       w.on('exit', (code) => die(`Parakeet worker exited (${code})`));
       w.postMessage({ type: 'load', modelDir });
     });
-    return ready;
+    return rec;
   }
 
   async function transcribe({ wavPath }) {
@@ -80,16 +84,18 @@ function createParakeetEngine(modelDir) {
     const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
     if (closed) return done({ ok: false, error: 'Parakeet engine is closed' });
     try {
-      const loaded = await (ready || spawn());
+      const rec = cur || spawn();
+      const loaded = await rec.ready;
       if (!loaded.ok) {
         // A failed load leaves the worker useless; drop it so the next call retries.
-        if (worker) { const w = worker; worker = null; ready = null; w.terminate(); }
+        retire(rec);
+        rec.w.terminate();
         return done({ ok: false, error: loaded.error });
       }
       const id = nextId++;
       const reply = await new Promise((resolve) => {
-        pending.set(id, { resolve });
-        try { worker.postMessage({ id, wavPath }); } catch (err) { pending.delete(id); resolve({ ok: false, error: err.message }); }
+        rec.pending.set(id, { resolve });
+        try { rec.w.postMessage({ id, wavPath }); } catch (err) { rec.pending.delete(id); resolve({ ok: false, error: err.message }); }
       });
       if (!reply.ok) return done({ ok: false, error: reply.error });
       const words = tokensToWords(reply.tokens, reply.timestamps);
@@ -101,11 +107,12 @@ function createParakeetEngine(modelDir) {
 
   async function close() {
     closed = true;
-    const w = worker;
-    worker = null;
-    ready = null;
-    failAll('Parakeet engine is closed');
-    if (w) await w.terminate();
+    const rec = cur;
+    cur = null;
+    if (rec) {
+      failAll(rec, 'Parakeet engine is closed');
+      await rec.w.terminate();
+    }
   }
 
   return { id: 'parakeet', transcribe, close };
