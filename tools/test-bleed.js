@@ -240,6 +240,22 @@ test('talking over the call a third of the time does not turn my voice into "the
   assert.deepEqual(kept(out), kept(mine));
 });
 
+// Through the speakers a back-channelling voice needs ~16 dB over the bleed
+// (the coupling is capped by the 200 ms pieces plus their allowance); 18 dB here.
+for (const [name, gain, rms] of [['with headphones', 0, 0.02], ['through the speakers, 18 dB over the bleed', 0.015, 0.08 * 0.015 * 8]]) {
+  test(`back-channelling ("yeah", "right": 1 s every 4 s) over a long monologue is kept, ${name}`, () => {
+    const loop = longCall();
+    const mic = longMic(loop, () => gain);
+    const mine = [];
+    for (let t = 1, k = 0; t < LONG - 3; t += 4, k++) {
+      mixInto(mic, speech(1, 40 + k, rms), t + 0.5);
+      mine.push(me((t + 0.5) * 1000, (t + 1.5) * 1000, 'yeah'));
+    }
+    const out = dropBleed(mine, levelsOf(mic), levelsOf(loop));
+    assert.ok(out.length >= Math.ceil(mine.length * 0.85), `kept ${out.length} of ${mine.length}`);
+  });
+}
+
 test('speaker volume turned up mid-meeting: bleed after the change is still dropped', () => {
   const loop = longCall();
   const mic = longMic(loop, (t) => (t < 60 ? 0.008 : 0.06));   // +17 dB at one minute
