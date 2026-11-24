@@ -256,13 +256,15 @@ async function inspect() {
   const gpu = await detectGpu();
   const recommended = gpu.nvidia ? 'cuda' : 'cpu';
 
-  const models = Object.values(MODELS).map((m) => ({
+  // Folder models (Parakeet, Qwen) are not first-run choices: Parakeet arrives
+  // by itself and Qwen only when Thai mode is turned on. See installed().
+  const models = Object.values(MODELS).filter((m) => !m.files).map((m) => ({
     id: m.id,
     label: m.label,
     note: m.note,
     bytes: m.bytes,
     required: m.required,
-    installed: m.files ? installed()[m.id] : isInstalled(m, modelPath(m)),
+    installed: isInstalled(m, modelPath(m)),
   }));
 
   return {
@@ -344,6 +346,8 @@ async function installEngine(engine, { onProgress, signal, onLog }) {
   }
 }
 
+let downloadFile = download;
+
 async function installFolder(model, { onProgress, signal }) {
   const dir = path.join(whisper.modelsDir(), model.dir);
   let done = 0;
@@ -352,7 +356,7 @@ async function installFolder(model, { onProgress, signal }) {
     const base = done;
     // download() fetches to a .partial and renames only after size and sha256
     // pass, so a file is either complete or absent.
-    const res = await download({
+    const res = await downloadFile({
       url: modelUrl(model, f.name),
       dest,
       bytes: f.bytes,
@@ -373,8 +377,8 @@ async function installFolder(model, { onProgress, signal }) {
  * every one has been verified and extracted, so a half-finished install never
  * leaves a llama-server.exe without its DLLs.
  */
-async function installLlama({ onProgress, signal, onLog }) {
-  const assets = await runtimeAssets();
+async function installLlama({ onProgress, signal, onLog, gpu }) {
+  const assets = await runtimeAssets(gpu);
   const total = assets.reduce((n, a) => n + a.bytes, 0);
   const staging = `${llamaDir()}.staging`;
   const zips = [];
@@ -386,7 +390,7 @@ async function installLlama({ onProgress, signal, onLog }) {
       const zip = path.join(os.tmpdir(), `yapanese-${a.file}`);
       zips.push(zip);
       const base = done;
-      const got = await download({
+      const got = await downloadFile({
         url: llamaUrl(a.file),
         dest: zip,
         bytes: a.bytes,
@@ -412,8 +416,19 @@ async function installLlama({ onProgress, signal, onLog }) {
     if (!fs.existsSync(path.join(staging, 'llama-server.exe'))) {
       return { ok: false, error: 'the llama.cpp download did not contain llama-server.exe' };
     }
-    fs.rmSync(llamaDir(), { recursive: true, force: true });
-    fs.renameSync(staging, llamaDir());
+    // Old install aside first, so a failure (a locked file on Windows) leaves
+    // it recoverable instead of half-deleted.
+    const old = `${llamaDir()}.old`;
+    fs.rmSync(old, { recursive: true, force: true });
+    const hadOld = fs.existsSync(llamaDir());
+    if (hadOld) fs.renameSync(llamaDir(), old);
+    try {
+      fs.renameSync(staging, llamaDir());
+    } catch (err) {
+      if (hadOld) fs.renameSync(old, llamaDir());
+      throw err;
+    }
+    fs.rmSync(old, { recursive: true, force: true });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -506,5 +521,8 @@ async function install({ engine = null, extras = [] } = {}, { onProgress, signal
 
 module.exports = {
   inspect, install, installed, paths, runtimeAssets, detectGpu,
+  // Test seams: download is injectable, and the installers are callable directly.
+  __setDownload: (fn) => { downloadFile = fn || download; },
+  __installFolder: installFolder, __installLlama: installLlama,
   ENGINES, MODELS, RUNTIMES, WHISPER_RELEASE, MANIFEST,
 };

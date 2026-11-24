@@ -96,6 +96,115 @@ const setup = require('../src/main/setup');
         }
       }
     });
+
+    // ---- installFolder / installLlama with download() injected ----------
+    const { crc32 } = require('../src/main/unzip');
+    const storedZip = (entries) => {
+      const locals = []; const centrals = []; let offset = 0;
+      for (const [name, text] of Object.entries(entries)) {
+        const n = Buffer.from(name); const data = Buffer.from(text); const crc = crc32(data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22);
+        lh.writeUInt16LE(n.length, 26);
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+        ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24);
+        ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(offset, 42);
+        locals.push(lh, n, data); centrals.push(ch, n);
+        offset += 30 + n.length + data.length;
+      }
+      const cd = Buffer.concat(centrals);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(centrals.length / 2, 8); end.writeUInt16LE(centrals.length / 2, 10);
+      end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cd, end]);
+    };
+
+    const noHooks = { onProgress() {}, onLog() {} };
+    const CUDA = { nvidia: true };
+    const cudaFiles = setup.RUNTIMES.llama.cuda.map((a) => a.file);
+    const llama = setup.paths().llamaDir;
+    const leftovers = () => fs.readdirSync(path.dirname(llama)).filter((n) => /\.(staging|old)$/.test(n));
+    const zipsByFile = (map, failOn) => async ({ url, dest }) => {
+      const file = url.split('/').pop();
+      if (file === failOn) return { ok: false, error: 'network down' };
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, map[file]);
+      return { ok: true };
+    };
+    const seedOld = () => {
+      fs.rmSync(llama, { recursive: true, force: true });
+      fs.mkdirSync(llama, { recursive: true });
+      fs.writeFileSync(path.join(llama, 'old.txt'), 'keep');
+    };
+    const good = {
+      [cudaFiles[0]]: storedZip({ 'bin/llama-server.exe': 'exe', 'ggml.dll': 'a' }),
+      [cudaFiles[1]]: storedZip({ 'cudart64_12.dll': 'b' }),
+    };
+
+    await test('installLlama: files from both zips land in one llama dir, no staging left', async () => {
+      seedOld();
+      setup.__setDownload(zipsByFile(good));
+      const res = await setup.__installLlama({ ...noHooks, gpu: CUDA });
+      assert.equal(res.ok, true, res.error);
+      assert.deepEqual(fs.readdirSync(llama).sort(), ['cudart64_12.dll', 'ggml.dll', 'llama-server.exe']);
+      assert.deepEqual(leftovers(), []);
+    });
+
+    await test('installLlama: failing second download keeps the existing llama dir', async () => {
+      seedOld();
+      setup.__setDownload(zipsByFile(good, cudaFiles[1]));
+      const res = await setup.__installLlama({ ...noHooks, gpu: CUDA });
+      assert.equal(res.ok, false);
+      assert.deepEqual(fs.readdirSync(llama), ['old.txt']);
+      assert.deepEqual(leftovers(), []);
+    });
+
+    await test('installLlama: failing extract keeps the existing llama dir', async () => {
+      seedOld();
+      setup.__setDownload(zipsByFile({ ...good, [cudaFiles[1]]: Buffer.from('not a zip at all') }));
+      const res = await setup.__installLlama({ ...noHooks, gpu: CUDA });
+      assert.equal(res.ok, false);
+      assert.deepEqual(fs.readdirSync(llama), ['old.txt']);
+      assert.deepEqual(leftovers(), []);
+    });
+
+    await test('installLlama: zips without llama-server.exe are rejected, old dir kept', async () => {
+      seedOld();
+      setup.__setDownload(zipsByFile({ ...good, [cudaFiles[0]]: storedZip({ 'x.dll': 'x' }) }));
+      const res = await setup.__installLlama({ ...noHooks, gpu: CUDA });
+      assert.equal(res.ok, false);
+      assert.deepEqual(fs.readdirSync(llama), ['old.txt']);
+      assert.deepEqual(leftovers(), []);
+    });
+
+    await test('installFolder: downloads every file into the model dir; a failure stops it', async () => {
+      const m = setup.MODELS.parakeet;
+      const dir = setup.paths().parakeetDir;
+      fs.rmSync(dir, { recursive: true, force: true });
+      const seen = [];
+      setup.__setDownload(async ({ url, dest }) => {
+        seen.push(url.split('/').pop());
+        if (seen.length === 3) return { ok: false, error: 'boom' };
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, 'x');
+        return { ok: true };
+      });
+      const res = await setup.__installFolder(m, noHooks);
+      assert.equal(res.ok, false);
+      assert.deepEqual(seen, m.files.slice(0, 3).map((f) => f.name));
+      setup.__setDownload(async ({ dest }) => { fs.writeFileSync(dest, 'x'); return { ok: true }; });
+      assert.equal((await setup.__installFolder(m, noHooks)).ok, true);
+      assert.deepEqual(fs.readdirSync(dir).sort(), m.files.map((f) => f.name).sort());
+    });
+
+    await test('inspect() keeps folder models out of the first-run list', async () => {
+      const ids = (await setup.inspect()).models.map((x) => x.id);
+      assert.ok(!ids.includes('parakeet') && !ids.includes('qwen'));
+    });
+    setup.__setDownload(null);
   })().finally(() => {
     process.env.LOCALAPPDATA = realLocal;
     fs.rmSync(tmp, { recursive: true, force: true });

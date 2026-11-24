@@ -591,18 +591,6 @@ function ensureVoices() {
     .finally(() => { voiceDownload = null; });
 }
 
-// Parakeet is the preferred English engine but never a requirement: Whisper
-// serves until it arrives. Fetched quietly at launch, never prompting and never
-// blocking, and never twice at once.
-let parakeetDownload = null;
-function ensureParakeet() {
-  if (parakeetDownload || setup.installed().parakeet) return;
-  log('parakeet: downloading the English model in the background');
-  parakeetDownload = setup.install({ extras: ['parakeet'] }, { onLog: log })
-    .then((res) => log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done'))
-    .catch((err) => log('parakeet: download failed —', err.message))
-    .finally(() => { parakeetDownload = null; });
-}
 let meetingPanel = null;
 let panelExpandedHeight = 320;
 
@@ -1359,6 +1347,22 @@ ipcMain.handle('setup:install', async (_e, choice) => {
     reportBusy();
   }
 });
+
+// Parakeet is the preferred English engine but never a requirement: Whisper
+// serves until it arrives. Fetched quietly at launch, never prompting and never
+// blocking. It takes the same `installing` slot as a user-run install, so the
+// two cannot write the same .partial and the updater sees the app as busy.
+function ensureParakeet() {
+  if (installing || setup.installed().parakeet) return;
+  log('parakeet: downloading the English model in the background');
+  const controller = new AbortController();
+  installing = controller;
+  reportBusy();
+  setup.install({ extras: ['parakeet'] }, { signal: controller.signal, onLog: log })
+    .then((res) => log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done'))
+    .catch((err) => log('parakeet: download failed —', err.message))
+    .finally(() => { installing = null; reportBusy(); });
+}
 
 ipcMain.handle('setup:cancel', () => {
   installing?.abort();
