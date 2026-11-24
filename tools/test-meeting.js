@@ -222,6 +222,50 @@ await testAsync('session labels different voices, carries short lines, and renam
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+await testAsync('session turns engine words into sentence lines', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-words-'));
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 19, 10, 0),
+    transcribeSegment: async () => ({ ok: true, text: 'Hello there. How are you?', words: [
+      { startMs: 0, endMs: 400, text: 'Hello' }, { startMs: 400, endMs: 800, text: 'there.' },
+      { startMs: 3000, endMs: 3300, text: 'How' }, { startMs: 3300, endMs: 3500, text: 'are' }, { startMs: 3500, endMs: 3900, text: 'you?' },
+    ] }),
+  });
+  await session.addSegment({ speaker: 'Them', offsetMs: 1000, pcm: Buffer.alloc(16000 * 2 * 5), sampleRate: 16000 });
+  const lines = session.lines();
+  assert.ok(lines.length >= 1);
+  assert.equal(lines.map((l) => l.text).join(' '), 'Hello there. How are you?');
+  assert.equal(lines[0].startMs, 1000, 'shifted by the segment offset');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+await testAsync('plain text without timings becomes one voiceprinted line spanning the segment', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-plain-'));
+  const embedded = [];
+  const thai = '\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35 hello';
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 19, 10, 0),
+    transcribeSegment: async () => ({ ok: true, text: thai }),
+    embedVoice: (samples) => { embedded.push(samples.length); return Float32Array.of(1, 0, 0); },
+  });
+  await session.addSegment({ speaker: 'Them', offsetMs: 2000, pcm: Buffer.alloc(16000 * 2 * 6), sampleRate: 16000 });
+  const lines = session.lines();
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, thai);
+  assert.equal(lines[0].startMs, 2000);
+  assert.equal(lines[0].endMs, 8000);
+  assert.deepEqual(embedded, [16000 * 6], 'one voiceprint over the whole segment');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
 })();

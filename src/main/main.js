@@ -9,7 +9,8 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 const { store } = require('./store');
-const { transcribe } = require('./transcriber');
+const { transcribe, isNonSpeech } = require('./transcriber');
+const { createEngineManager } = require('./engines/manager');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
 const { locate } = require('./tools');
 const setup = require('./setup');
@@ -722,6 +723,39 @@ function notify(title, body, onClick) {
   n.show();
 }
 
+/** The speech engines (Parakeet / Qwen / Whisper), created on first use. */
+let engineManager = null;
+function engines() {
+  if (!engineManager) {
+    engineManager = createEngineManager({
+      getSettings: () => store.settings(),
+      setup,
+      log,
+      logPath: path.join(app.getPath('userData'), 'llama-server.log'),
+      notify: (message) => mainWindow?.webContents.send('toast', { kind: 'warn', message }),
+    });
+  }
+  return engineManager;
+}
+
+/**
+ * Dictation through the chosen engine. Whisper's own result already went
+ * through transcriber's cleanup; Parakeet's and Qwen's get the same checks
+ * here, so silence and noise-only audio come back as the same non-failures.
+ */
+async function dictate({ wavPath, durationSeconds, settings }) {
+  // Test affordance (see transcriber.transcribe): keeps the fake transcript.
+  if (process.env.YAPANESE_FAKE_TRANSCRIPT) return transcribe({ wavPath, durationSeconds, settings });
+  const res = await engines().currentEngine().transcribe({ wavPath, durationSeconds });
+  if (!res.ok || res.engine === 'whisper') return res;
+  const text = (res.text || '').trim();
+  if (!text) return { ok: false, error: 'No speech detected in that recording.', noSpeech: true, engine: res.engine };
+  if (isNonSpeech(text)) {
+    return { ok: false, error: 'No speech was found in that recording — only background noise.', engine: res.engine };
+  }
+  return { ok: true, text, elapsedMs: res.elapsedMs, engine: res.engine };
+}
+
 function toggleMeeting() {
   if (!meeting) startMeeting();
   else if (meeting.phase === 'recording' || meeting.phase === 'starting') stopMeeting();
@@ -738,9 +772,13 @@ function startMeeting() {
     onLines: (lines) => {
       if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
     },
-    transcribeSegment: ({ wavPath, durationSeconds }) => whisper.transcribe({
-      wavPath, durationSeconds, settings: store.settings(), timestamps: true, words: true,
-    }),
+    // Chosen per segment, so a language-mode switch applies from the next one
+    // and one segment is never split across two engines.
+    transcribeSegment: async ({ wavPath, durationSeconds }) => {
+      const res = await engines().currentEngine().transcribe({ wavPath, durationSeconds, words: true });
+      log(`meeting: segment transcribed by ${res.engine || 'unknown'}${res.ok ? '' : ' (failed)'} in ${res.elapsedMs ?? '?'}ms`);
+      return res;
+    },
     // Read at call time, so a model that finishes downloading mid-meeting is
     // used from then on.
     embedVoice: (samples) => (voiceEmbedder ? voiceEmbedder.embed(samples) : null),
@@ -878,13 +916,13 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
       `${file.durationSeconds.toFixed(1)}s @`, sampleRate, 'Hz | peak =',
       (peak ?? 0).toFixed(4), '| rms =', (rms ?? 0).toFixed(5));
 
-  const result = await transcribe({
+  const result = await dictate({
     wavPath: file.path,
     durationSeconds: file.durationSeconds,
     settings,
   });
   if (result.command) log('command:', result.command);
-  log('transcribe ->', result.ok ? `ok in ${result.elapsedMs}ms: ${redact(result.text)}`
+  log(`transcribe [${result.engine || 'whisper'}] ->`, result.ok ? `ok in ${result.elapsedMs}ms: ${redact(result.text)}`
                                  : `error: ${result.error}`);
 
   if (!result.ok) {
@@ -1085,7 +1123,7 @@ ipcMain.handle('history:transcribe', async (_e, id) => {
   reportBusy();
   let result;
   try {
-    result = await transcribe({
+    result = await dictate({
       wavPath: entry.audioPath,
       durationSeconds: (entry.durationMs || 0) / 1000,
       settings: store.settings(),
@@ -1094,7 +1132,7 @@ ipcMain.handle('history:transcribe', async (_e, id) => {
     retranscribing--;
     reportBusy();
   }
-  log('history:transcribe ->', result.ok ? `ok: ${redact(result.text)}` : `error: ${result.error}`);
+  log(`history:transcribe [${result.engine || 'whisper'}] ->`, result.ok ? `ok: ${redact(result.text)}` : `error: ${result.error}`);
 
   if (!result.ok) {
     // Left as unfinished on purpose: the audio is still the only copy.
@@ -1461,7 +1499,10 @@ if (!app.requestSingleInstanceLock()) {
     // their focus mid-sentence.
     const quietRelaunch = updater.consumeQuietRelaunch();
     if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
-    if (state0.ready) ensureParakeet();
+    if (state0.ready) {
+      ensureParakeet();
+      engines().warm(); // Parakeet's model load happens now, not on the first dictation
+    }
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
 
@@ -1500,6 +1541,7 @@ if (!app.requestSingleInstanceLock()) {
     stopHudDrag();
     updater.stop();
     hotkeys?.stop();
+    engineManager?.close().catch(() => {});
     // Quitting mid-recording keeps the audio and closes the file properly, so
     // it comes back as a clean recovery rather than a repaired one.
     if (recording?.isOpen()) {

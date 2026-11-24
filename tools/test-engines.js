@@ -80,6 +80,111 @@ test('the Qwen engine has the engine shape', () => {
 });
 
 (async () => {
+  // --- engine manager: lazy engines, per-call choice, Whisper fallback ---
+  const { createEngineManager } = require('../src/main/engines/manager');
+  const fake = (id, result) => {
+    const e = { id, calls: [], closed: 0, started: 0 };
+    e.transcribe = async (req) => { e.calls.push(req); return typeof result === 'function' ? result(req) : result; };
+    e.close = async () => { e.closed++; };
+    e.start = async () => { e.started++; };
+    return e;
+  };
+  const rig = ({ mode = 'en', installed = { parakeet: true, qwen: true }, parakeet, qwen, whisper }) => {
+    const state = { mode, installed: { ...installed }, logs: [], toasts: [], made: [] };
+    const engines = {
+      parakeet: parakeet || fake('parakeet', { ok: true, text: 'p', words: [] }),
+      qwen: qwen || fake('qwen', { ok: true, text: 'q' }),
+      whisper: whisper || fake('whisper', { ok: true, text: 'w' }),
+    };
+    const mgr = createEngineManager({
+      getSettings: () => ({ languageMode: state.mode }),
+      setup: { installed: () => state.installed, paths: () => ({ parakeetDir: 'P', qwenModel: 'M', qwenMmproj: 'J', llamaDir: 'L' }) },
+      log: (...a) => state.logs.push(a.join(' ')),
+      notify: (msg) => state.toasts.push(msg),
+      logPath: 'llama.log',
+      factories: {
+        parakeet: (dir) => { state.made.push(['parakeet', dir]); return engines.parakeet; },
+        qwen: (opts) => { state.made.push(['qwen', opts]); return engines.qwen; },
+        whisper: () => { state.made.push(['whisper']); return engines.whisper; },
+      },
+    });
+    return { state, engines, mgr };
+  };
+  const mgrTest = async (name, fn) => {
+    try { await fn(); console.log('ok  ', name); }
+    catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
+  };
+
+  await mgrTest('manager: English dictation goes to Parakeet and is tagged', async () => {
+    const { engines, mgr } = rig({});
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.text, 'p');
+    assert.equal(r.engine, 'parakeet');
+    assert.equal(engines.whisper.calls.length, 0);
+  });
+  await mgrTest('manager: engines are created once and cached; Parakeet can be warmed up front', async () => {
+    const { state, mgr } = rig({});
+    mgr.warm();
+    mgr.currentEngine(); mgr.currentEngine();
+    assert.deepEqual(state.made, [['parakeet', 'P']]);
+  });
+  await mgrTest('manager: Thai + English uses a started Qwen with the managed paths', async () => {
+    const { state, engines, mgr } = rig({ mode: 'th-en' });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'qwen');
+    const q = state.made.find((m) => m[0] === 'qwen')[1];
+    assert.deepEqual([q.runtimeDir, q.model, q.mmproj, q.logPath], ['L', 'M', 'J', 'llama.log']);
+    assert.equal(engines.qwen.started, 1);
+  });
+  await mgrTest('manager: the engine is chosen on every call, so a mode switch applies to the next one', async () => {
+    const { state, mgr } = rig({});
+    const a = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    state.mode = 'th-en';
+    const b = await mgr.currentEngine().transcribe({ wavPath: 'b.wav', durationSeconds: 2 });
+    assert.deepEqual([a.engine, b.engine], ['parakeet', 'qwen']);
+  });
+  await mgrTest('manager: nothing installed means Whisper, without creating other engines', async () => {
+    const { state, mgr } = rig({ installed: { parakeet: false, qwen: false } });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'whisper');
+    assert.deepEqual(state.made, [['whisper']]);
+  });
+  await mgrTest('manager: a failed Parakeet call is retried on Whisper with the same request, logged, toasted once', async () => {
+    const { state, engines, mgr } = rig({ parakeet: fake('parakeet', { ok: false, error: 'boom' }) });
+    const req = { wavPath: 'a.wav', durationSeconds: 2, words: true };
+    const r1 = await mgr.currentEngine().transcribe(req);
+    const r2 = await mgr.currentEngine().transcribe(req);
+    assert.equal(r1.text, 'w');
+    assert.equal(r1.engine, 'whisper');
+    assert.deepEqual(engines.whisper.calls, [req, req]);
+    assert.equal(state.logs.filter((l) => /parakeet/.test(l) && /boom/.test(l)).length, 2, 'every fallback is logged');
+    assert.equal(state.toasts.length, 1, 'one toast per session');
+    assert.match(state.toasts[0], /English/);
+    assert.equal(r2.engine, 'whisper');
+  });
+  await mgrTest('manager: a failed Qwen call falls back to Whisper with the Thai toast', async () => {
+    const { state, mgr } = rig({ mode: 'th-en', qwen: fake('qwen', { ok: false, error: 'down' }) });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'whisper');
+    assert.match(state.toasts[0], /Thai/);
+  });
+  await mgrTest('manager: a thrown engine counts as a failure; Whisper failing is returned as is', async () => {
+    const p = fake('parakeet', () => { throw new Error('crash'); });
+    const w = fake('whisper', { ok: false, error: 'no whisper' });
+    const { mgr } = rig({ parakeet: p, whisper: w });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'no whisper');
+    assert.equal(r.engine, 'whisper');
+  });
+  await mgrTest('manager: close() closes every engine that was created', async () => {
+    const { engines, mgr } = rig({ mode: 'th-en' });
+    await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    await mgr.close();
+    assert.equal(engines.qwen.closed, 1);
+    assert.equal(engines.parakeet.closed, 0, 'never created, nothing to close');
+  });
+
   // Without whisper-cli on the path the engine reports a failure, not a throw.
   const e = createWhisperEngine(() => ({ whisperPath: 'C:/nonexistent/whisper-cli.exe' }));
   const res = await e.transcribe({ wavPath: 'C:/nonexistent.wav', durationSeconds: 1 });

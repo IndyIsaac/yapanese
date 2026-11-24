@@ -299,7 +299,20 @@ function createSession({
             log('meeting: segment failed —', speaker, res.error);
             return;
           }
-          const parsed = dropRepeats(groupSentences(parseTimestamped(res.text)));
+          // Three shapes of result: engine words (Parakeet, Whisper), Whisper
+          // text with timestamps, or plain text from an engine that gives no
+          // timings (Qwen), which becomes one line spanning the segment.
+          let parsed;
+          if (Array.isArray(res.words) && res.words.length) {
+            parsed = dropRepeats(groupSentences(res.words)).filter((l) => !isNonSpeech(l.text));
+          } else if (/-->/.test(res.text || '')) {
+            parsed = dropRepeats(groupSentences(parseTimestamped(res.text)));
+          } else {
+            const plain = String(res.text || '').trim();
+            parsed = plain && !isNonSpeech(plain)
+              ? [{ startMs: 0, endMs: Math.round(durationSeconds * 1000), text: plain }]
+              : [];
+          }
           const fresh = shiftLines(parsed, offsetMs, speaker);
           if (!fresh.length) return;
           if (speaker === 'Them' && embedVoice) labelVoices(parsed, fresh, pcm, sampleRate);
