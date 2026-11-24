@@ -44,8 +44,8 @@ function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'par
   let nextId = 1;
   let closed = false;
 
-  function failAll(rec, error) {
-    for (const [, p] of rec.pending) p.resolve({ ok: false, error });
+  function failAll(rec, error, extra = {}) {
+    for (const [, p] of rec.pending) p.resolve({ ok: false, error, ...extra });
     rec.pending.clear();
   }
 
@@ -82,7 +82,7 @@ function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'par
   async function transcribe({ wavPath }) {
     const started = Date.now();
     const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
-    if (closed) return done({ ok: false, error: 'Parakeet engine is closed' });
+    if (closed) return done({ ok: false, error: 'Parakeet engine is closed', closed: true });
     try {
       const rec = cur || spawn();
       const loaded = await rec.ready;
@@ -97,7 +97,7 @@ function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'par
         rec.pending.set(id, { resolve });
         try { rec.w.postMessage({ id, wavPath }); } catch (err) { rec.pending.delete(id); resolve({ ok: false, error: err.message }); }
       });
-      if (!reply.ok) return done({ ok: false, error: reply.error });
+      if (!reply.ok) return done({ ok: false, error: reply.error, ...(reply.closed ? { closed: true } : {}) });
       const words = tokensToWords(reply.tokens, reply.timestamps);
       return done({ ok: true, text: reply.text, ...(words.length ? { words } : {}) });
     } catch (err) {
@@ -110,7 +110,7 @@ function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'par
     const rec = cur;
     cur = null;
     if (rec) {
-      failAll(rec, 'Parakeet engine is closed');
+      failAll(rec, 'Parakeet engine is closed', { closed: true });
       await rec.w.terminate();
     }
   }

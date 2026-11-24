@@ -7,7 +7,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
+const { readWav, encodeWav, planChunks, qwenMaxTokens } = require('./chunk');
+
 const HEALTH_TIMEOUT_MS = 180000;
+// Audio longer than this goes to the model in ~30 s pieces rather than whole.
+const LONG_AUDIO_SEC = 45;
 
 /** Text after `<asr_text>` ("language Thai<asr_text>..."), trimmed; the whole content if the tag is absent. */
 function parseQwenOutput(content) {
@@ -156,7 +160,12 @@ function createQwenEngine({
     const rec = srv;
     if (!rec || !rec.alive) throw new Error('llama-server is not running');
     const res = await httpJson({ port: rec.port, method: 'POST', urlPath: '/v1/chat/completions', body, timeoutMs: 120000 });
-    if (res.status !== 200) throw new Error(`llama-server answered ${res.status}: ${res.text.slice(0, 200)}`);
+    if (res.status !== 200) {
+      const err = new Error(`llama-server answered ${res.status}: ${res.text.slice(0, 200)}`);
+      // A 4xx is about this request (too long, malformed); the server is fine.
+      if (res.status >= 400 && res.status < 500) err.requestFault = true;
+      throw err;
+    }
     let json;
     try { json = JSON.parse(res.text); } catch { throw new Error(`llama-server sent unreadable output: ${res.text.slice(0, 200)}`); }
     return { rec, json };
@@ -169,15 +178,16 @@ function createQwenEngine({
     if (srv === rec) { srv = null; startP = null; }
   }
 
-  async function transcribe({ wavPath }) {
-    const started = Date.now();
-    const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
-    if (closed) return done({ ok: false, error: 'Qwen engine is closed' });
-    let audio;
-    try { audio = fs.readFileSync(wavPath).toString('base64'); } catch (err) { return done({ ok: false, error: err.message }); }
+  const closedResult = () => ({ ok: false, error: 'Qwen engine is closed', closed: true });
+
+  /** One piece of audio -> { ok, text } | { ok:false, error, closed? }. A dead
+   *  or hung server is replaced and the piece retried once; a fault of the
+   *  request itself (HTTP 4xx, output cut by the token limit) is reported
+   *  as-is, leaving the healthy server alone. */
+  async function transcribePiece(audioB64, seconds) {
     const body = {
-      messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: audio, format: 'wav' } }] }],
-      temperature: 0, max_tokens: 512,
+      messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } }] }],
+      temperature: 0, max_tokens: qwenMaxTokens(seconds),
     };
     let lastError = 'unknown error';
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -187,17 +197,49 @@ function createQwenEngine({
         rec = srv;
         const out = await request(body);
         rec = out.rec;
-        const content = out.json.choices?.[0]?.message?.content;
+        const choice = out.json.choices?.[0];
+        const content = choice?.message?.content;
         if (content == null && out.json.error) throw new Error(JSON.stringify(out.json.error).slice(0, 200));
-        return done({ ok: true, text: parseQwenOutput(content) });
+        if (choice?.finish_reason === 'length') {
+          const err = new Error('the transcript hit the token limit and was cut off');
+          err.requestFault = true;
+          throw err;
+        }
+        return { ok: true, text: parseQwenOutput(content) };
       } catch (err) {
         lastError = err.message;
-        if (closed) break;
+        if (closed) return closedResult();
+        if (err.requestFault) { log(`[qwen] request failed (${err.message})`); return { ok: false, error: err.message }; }
         if (rec) discard(rec);
         log(`[qwen] request failed (${err.message})${attempt === 0 ? '; restarting server' : ''}`);
       }
     }
-    return done({ ok: false, error: lastError });
+    return { ok: false, error: lastError };
+  }
+
+  async function transcribe({ wavPath, durationSeconds }) {
+    const started = Date.now();
+    const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
+    if (closed) return done(closedResult());
+    let buf;
+    try { buf = fs.readFileSync(wavPath); } catch (err) { return done({ ok: false, error: err.message }); }
+    const wav = readWav(buf);
+    const seconds = wav ? wav.samples.length / wav.rate : (Number(durationSeconds) || 0);
+    let pieces;
+    if (wav && seconds > LONG_AUDIO_SEC) {
+      pieces = planChunks(wav.samples, wav.rate).map(([a, b]) => ({
+        audio: encodeWav(wav.samples.subarray(a, b), wav.rate).toString('base64'), seconds: (b - a) / wav.rate,
+      }));
+    } else {
+      pieces = [{ audio: buf.toString('base64'), seconds }];
+    }
+    const texts = [];
+    for (const piece of pieces) {
+      const r = await transcribePiece(piece.audio, piece.seconds);
+      if (!r.ok) return done(r);
+      texts.push(r.text);
+    }
+    return done({ ok: true, text: texts.filter(Boolean).join(' ') });
   }
 
   async function close() {

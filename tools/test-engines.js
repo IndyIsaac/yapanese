@@ -49,6 +49,43 @@ test('the Whisper engine has the engine shape', () => {
   assert.equal(typeof e.close, 'function');
 });
 
+// --- long-audio chunker (pure) ---
+const chunk = require('../src/main/engines/chunk');
+const tone = (sec, rate, amp = 8000) => Int16Array.from({ length: Math.round(sec * rate) }, (_, i) => Math.round(Math.sin(i / 7) * amp));
+test('chunk: wav encode/read round trip', () => {
+  const pcm = tone(0.5, 16000);
+  const back = chunk.readWav(chunk.encodeWav(pcm, 16000));
+  assert.equal(back.rate, 16000);
+  assert.deepEqual(Array.from(back.samples), Array.from(pcm));
+  assert.equal(chunk.readWav(Buffer.alloc(100)), null);
+});
+test('chunk: audio up to the limit stays one piece', () => {
+  assert.deepEqual(chunk.planChunks(tone(33, 16000), 16000), [[0, 528000]]);
+});
+test('chunk: long audio is cut near 30 s at the quietest point, with no gaps or overlaps', () => {
+  const rate = 16000;
+  const pcm = tone(100, rate);
+  const hole = (sec) => pcm.fill(0, Math.round(sec * rate), Math.round((sec + 0.3) * rate));
+  hole(28.5); hole(58.9); hole(88.0);
+  const plan = chunk.planChunks(pcm, rate);
+  assert.equal(plan.length, 4);
+  assert.equal(plan[0][0], 0);
+  assert.equal(plan[plan.length - 1][1], pcm.length);
+  plan.forEach((r, i) => { if (i) assert.equal(r[0], plan[i - 1][1]); });
+  const cut1 = plan[0][1] / rate;
+  assert.ok(cut1 >= 28.5 && cut1 <= 28.8, `first cut ${cut1}`);
+  const cut2 = plan[1][1] / rate;
+  assert.ok(cut2 >= 58.9 && cut2 <= 59.2, `second cut ${cut2}`);
+  for (const [a, b] of plan) assert.ok((b - a) / rate <= 36, 'no piece over 36 s');
+});
+test('chunk: offsetWords shifts timings', () => {
+  assert.deepEqual(chunk.offsetWords([{ startMs: 0, endMs: 100, text: 'a' }], 2500), [{ startMs: 2500, endMs: 2600, text: 'a' }]);
+});
+test('chunk: qwenMaxTokens scales with duration and has a floor', () => {
+  assert.equal(chunk.qwenMaxTokens(1), 512);
+  assert.ok(chunk.qwenMaxTokens(30) >= 30 * 12);
+  assert.ok(chunk.qwenMaxTokens(60) > chunk.qwenMaxTokens(10));
+});
 test('tokensToWords merges pieces at word starts', () => {
   assert.deepEqual(tokensToWords(['▁Hel', 'lo', '▁there', '.'], [0, 0.2, 0.5, 0.9]), [
     { startMs: 0, endMs: 500, text: 'Hello' },
@@ -204,6 +241,30 @@ test('nextModeState: an invalid mode changes nothing', () => {
     const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
     assert.equal(r.engine, 'whisper');
     assert.match(state.toasts[0], /Thai/);
+  });
+  await mgrTest('manager: an engine closed by a mode switch still falls back for that request, with no notice', async () => {
+    const { state, mgr } = rig({ mode: 'th-en', qwen: fake('qwen', { ok: false, error: 'Qwen engine is closed', closed: true }) });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'whisper');
+    assert.equal(r.text, 'w');
+    assert.deepEqual(state.toasts, []);
+  });
+  await mgrTest('manager: the fallback notice counts as announced only once it was delivered', async () => {
+    const { state, engines, mgr } = rig({ mode: 'th-en', qwen: fake('qwen', { ok: false, error: 'down' }) });
+    let deliver = false;
+    const mgr2 = createEngineManager({
+      getSettings: () => ({ languageMode: 'th-en' }),
+      setup: { installed: () => ({ qwen: true }), paths: () => ({}) },
+      notify: (msg) => { state.toasts.push(msg); return deliver; },
+      factories: { qwen: () => engines.qwen, parakeet: () => engines.parakeet, whisper: () => engines.whisper },
+    });
+    await mgr2.currentEngine().transcribe({ wavPath: 'a.wav' });
+    assert.equal(state.toasts.length, 1);
+    deliver = true;
+    await mgr2.currentEngine().transcribe({ wavPath: 'a.wav' });
+    assert.equal(state.toasts.length, 2, 'asked again because the first was not delivered');
+    await mgr2.currentEngine().transcribe({ wavPath: 'a.wav' });
+    assert.equal(state.toasts.length, 2, 'announced once delivered');
   });
   await mgrTest('manager: a factory that throws falls back to Whisper instead of escaping', async () => {
     const { state, engines } = rig({});
@@ -532,6 +593,88 @@ test('nextModeState: an invalid mode changes nothing', () => {
     } catch (err) { failed++; console.log('FAIL Qwen startup death\n     ', err.message); }
     await dud.close();
     try { fs.unlinkSync(wav); fs.unlinkSync(logPath); } catch {}
+  }
+
+  // Long audio, length cut-offs and client errors against the fake server.
+  {
+    const os = require('node:os');
+    const rate = 16000;
+    const wav = path.join(os.tmpdir(), `yap-qwen-long-${process.pid}.wav`);
+    const mk = (sec) => fs.writeFileSync(wav, chunk.encodeWav(tone(sec, rate), rate));
+    const reqlog = path.join(os.tmpdir(), `yap-qwen-req-${process.pid}.txt`);
+    const count = path.join(os.tmpdir(), `yap-qwen-count-${process.pid}.txt`);
+    const lines = () => { try { return fs.readFileSync(reqlog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+    const spawns = () => { try { return fs.readFileSync(count, 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+    const mkEng = () => createQwenEngine({
+      runtimeDir: os.tmpdir(), model: 'u', mmproj: 'u', logPath: path.join(os.tmpdir(), `yap-qwen-long-${process.pid}.log`),
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'fake-llama-server.js')],
+    });
+    const fresh = (env = {}) => {
+      for (const f of [reqlog, count]) { try { fs.unlinkSync(f); } catch {} }
+      for (const k of ['FAKE_LLAMA_FAIL_FIRST', 'FAKE_LLAMA_MODE', 'FAKE_LLAMA_LENGTH', 'FAKE_LLAMA_NUMBER']) delete process.env[k];
+      Object.assign(process.env, { FAKE_LLAMA_REQLOG: reqlog, FAKE_LLAMA_COUNT: count }, env);
+    };
+    const cases = [
+      ['audio over 45 s is sent in ~30 s pieces and joined in order', async () => {
+        fresh({ FAKE_LLAMA_NUMBER: '1' }); mk(100);
+        const eng = mkEng();
+        const r = await eng.transcribe({ wavPath: wav, durationSeconds: 100 });
+        await eng.close();
+        assert.equal(r.ok, true, r.error);
+        const ls = lines();
+        assert.ok(ls.length >= 3 && ls.length <= 4, `pieces ${ls.length}`);
+        assert.equal(r.text, ls.map((_, i) => `hello ${i + 1}`).join(' '));
+        for (const l of ls) assert.ok(l.bytes <= (36 * rate * 2) + 44, 'piece over 36 s');
+        assert.equal(ls.reduce((n, l) => n + l.bytes - 44, 0), 100 * rate * 2, 'every sample sent once');
+      }],
+      ['audio of 40 s goes in one request, with a token budget that scales', async () => {
+        fresh(); mk(40);
+        const eng = mkEng();
+        const r = await eng.transcribe({ wavPath: wav, durationSeconds: 40 });
+        await eng.close();
+        assert.equal(r.ok, true, r.error);
+        const ls = lines();
+        assert.equal(ls.length, 1);
+        assert.ok(ls[0].maxTokens >= 40 * 12, `max_tokens ${ls[0].maxTokens}`);
+      }],
+      ['a reply cut off by the token limit is a failure, and the server is left running', async () => {
+        fresh({ FAKE_LLAMA_LENGTH: '1' }); mk(5);
+        const eng = mkEng();
+        const r = await eng.transcribe({ wavPath: wav, durationSeconds: 5 });
+        assert.equal(r.ok, false);
+        assert.match(r.error, /token limit|truncat|cut/i);
+        assert.equal(spawns(), 1, 'no restart');
+        assert.equal(lines().length, 1, 'no retry');
+        await eng.close();
+      }],
+      ['an HTTP 400 fails the request without killing or restarting the server', async () => {
+        fresh({ FAKE_LLAMA_MODE: '400', FAKE_LLAMA_FAIL_FIRST: '1' }); mk(5);
+        const eng = mkEng();
+        await eng.start();
+        const pid = eng.pid();
+        const r = await eng.transcribe({ wavPath: wav, durationSeconds: 5 });
+        assert.equal(r.ok, false);
+        assert.match(r.error, /400/);
+        assert.equal(eng.pid(), pid, 'same server');
+        assert.equal(spawns(), 1);
+        await eng.close();
+      }],
+      ['a request closed by the engine being closed is flagged closed', async () => {
+        fresh(); mk(5);
+        const eng = mkEng();
+        await eng.start();
+        await eng.close();
+        const r = await eng.transcribe({ wavPath: wav });
+        assert.equal(r.ok, false);
+        assert.equal(r.closed, true);
+      }],
+    ];
+    for (const [name, fn] of cases) {
+      try { await fn(); console.log(`ok   Qwen: ${name}`); }
+      catch (err) { failed++; console.log(`FAIL Qwen: ${name}\n     `, err.message); }
+    }
+    for (const k of ['FAKE_LLAMA_REQLOG', 'FAKE_LLAMA_COUNT', 'FAKE_LLAMA_FAIL_FIRST', 'FAKE_LLAMA_MODE', 'FAKE_LLAMA_LENGTH', 'FAKE_LLAMA_NUMBER']) delete process.env[k];
+    for (const f of [wav, reqlog, count]) { try { fs.unlinkSync(f); } catch {} }
   }
 
   // A live-but-failing server: the request fails (500 or dropped socket), the engine restarts once and retries.

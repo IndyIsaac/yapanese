@@ -16,7 +16,8 @@ const FALLBACK_NOTICE = {
  * The choice is made on every call, so a language-mode switch applies from
  * the next recording or meeting segment. Engines are created lazily and kept.
  * When Parakeet or Qwen answer ok:false (or throw), the same request is
- * retried on Whisper; that is logged every time and announced once a session.
+ * retried on Whisper; that is logged every time and announced once a session
+ * (not when the engine was merely closed by a language switch).
  * Every result carries `engine`, the id of whichever engine produced it.
  */
 function createEngineManager({ getSettings, setup, log = () => {}, notify = () => {}, logPath, factories } = {}) {
@@ -66,14 +67,19 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     return p;
   }
 
+  /** The one-per-session fallback notice. notify() may answer false when it
+   *  could not reach the user (no visible window, no OS notification); the
+   *  notice then stays unannounced so the next fallback tries again. */
+  function announce(failedId) {
+    if (announced) return;
+    try { announced = notify(FALLBACK_NOTICE[failedId]) !== false; } catch {}
+  }
+
   function whisperOnly(failedId) {
     return {
       id: 'whisper',
       async transcribe(req) {
-        if (!announced) {
-          announced = true;
-          try { notify(FALLBACK_NOTICE[failedId]); } catch {}
-        }
+        announce(failedId);
         return { ...(await get('whisper').transcribe(req)), engine: 'whisper' };
       },
     };
@@ -104,10 +110,8 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
         catch (err) { res = { ok: false, error: err.message }; }
         if (res && res.ok) return { ...res, engine: id };
         log(`engine: ${id} failed (${res && res.error}); retrying with whisper`);
-        if (!announced) {
-          announced = true;
-          try { notify(FALLBACK_NOTICE[id]); } catch {}
-        }
+        // An engine closed because the user switched modes is not a failure to report.
+        if (!(res && res.closed)) announce(id);
         return { ...(await get('whisper').transcribe(req)), engine: 'whisper' };
       },
     };
