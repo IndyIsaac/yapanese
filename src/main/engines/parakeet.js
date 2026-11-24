@@ -1,0 +1,114 @@
+'use strict';
+
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+/**
+ * Merge sherpa tokens + timestamps (seconds) into words. A token starting with
+ * the SentencePiece mark or a space begins a new word. A word ends where the
+ * next one starts; the last ends 0.2 s after its final token.
+ */
+function tokensToWords(tokens, timestamps) {
+  if (!Array.isArray(tokens) || !timestamps || tokens.length === 0 || timestamps.length < tokens.length) return [];
+  const raw = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = String(tokens[i]);
+    const startsWord = t.startsWith('\u2581') || t.startsWith(' ') || raw.length === 0;
+    const piece = t.replace(/^[\u2581 ]+/, '');
+    if (startsWord) raw.push({ start: timestamps[i], last: timestamps[i], text: piece });
+    else {
+      const w = raw[raw.length - 1];
+      w.text += piece;
+      w.last = timestamps[i];
+    }
+  }
+  const words = [];
+  raw.forEach((w, i) => {
+    if (!w.text) return;
+    const endSec = i + 1 < raw.length ? raw[i + 1].start : w.last + 0.2;
+    words.push({ startMs: Math.round(w.start * 1000), endMs: Math.round(endSec * 1000), text: w.text });
+  });
+  return words;
+}
+
+/**
+ * Parakeet behind the engine contract, running in a worker thread so the
+ * model's load and decode never block the main process. The model loads once;
+ * requests are answered by id. If the worker dies, pending requests fail and
+ * the next transcribe starts a fresh worker.
+ */
+function createParakeetEngine(modelDir) {
+  let worker = null;
+  let ready = null; // promise: resolves when the worker has loaded the model
+  let nextId = 1;
+  const pending = new Map();
+  let closed = false;
+
+  function failAll(error) {
+    for (const [, p] of pending) p.resolve({ ok: false, error });
+    pending.clear();
+  }
+
+  function spawn() {
+    const w = new Worker(path.join(__dirname, 'parakeet-worker.js'));
+    worker = w;
+    ready = new Promise((resolve) => {
+      const onMsg = (msg) => {
+        if (msg.type === 'ready') resolve({ ok: true });
+        else if (msg.type === 'load-error') resolve({ ok: false, error: msg.error });
+        else if (pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          p.resolve(msg);
+        }
+      };
+      w.on('message', onMsg);
+      const die = (error) => {
+        if (worker === w) { worker = null; ready = null; }
+        resolve({ ok: false, error });
+        failAll(error);
+      };
+      w.on('error', (err) => die(`Parakeet worker failed: ${err.message}`));
+      w.on('exit', (code) => die(`Parakeet worker exited (${code})`));
+      w.postMessage({ type: 'load', modelDir });
+    });
+    return ready;
+  }
+
+  async function transcribe({ wavPath }) {
+    const started = Date.now();
+    const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
+    if (closed) return done({ ok: false, error: 'Parakeet engine is closed' });
+    try {
+      const loaded = await (ready || spawn());
+      if (!loaded.ok) {
+        // A failed load leaves the worker useless; drop it so the next call retries.
+        if (worker) { const w = worker; worker = null; ready = null; w.terminate(); }
+        return done({ ok: false, error: loaded.error });
+      }
+      const id = nextId++;
+      const reply = await new Promise((resolve) => {
+        pending.set(id, { resolve });
+        try { worker.postMessage({ id, wavPath }); } catch (err) { pending.delete(id); resolve({ ok: false, error: err.message }); }
+      });
+      if (!reply.ok) return done({ ok: false, error: reply.error });
+      const words = tokensToWords(reply.tokens, reply.timestamps);
+      return done({ ok: true, text: reply.text, ...(words.length ? { words } : {}) });
+    } catch (err) {
+      return done({ ok: false, error: err.message });
+    }
+  }
+
+  async function close() {
+    closed = true;
+    const w = worker;
+    worker = null;
+    ready = null;
+    failAll('Parakeet engine is closed');
+    if (w) await w.terminate();
+  }
+
+  return { id: 'parakeet', transcribe, close };
+}
+
+module.exports = { createParakeetEngine, tokensToWords };

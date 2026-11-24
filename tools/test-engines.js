@@ -16,6 +16,9 @@ function test(name, fn) {
 
 const { pickEngine } = require('../src/main/engines');
 const { createWhisperEngine } = require('../src/main/engines/whisper');
+const { createParakeetEngine, tokensToWords } = require('../src/main/engines/parakeet');
+const fs = require('node:fs');
+const path = require('node:path');
 
 test('English uses Parakeet when it is installed', () => {
   assert.equal(pickEngine({ languageMode: 'en', installed: { parakeet: true, qwen: false } }), 'parakeet');
@@ -45,6 +48,24 @@ test('the Whisper engine has the engine shape', () => {
   assert.equal(typeof e.close, 'function');
 });
 
+test('tokensToWords merges pieces at word starts', () => {
+  assert.deepEqual(tokensToWords(['▁Hel', 'lo', '▁there', '.'], [0, 0.2, 0.5, 0.9]), [
+    { startMs: 0, endMs: 500, text: 'Hello' },
+    { startMs: 500, endMs: 1100, text: 'there.' },
+  ]);
+});
+test('tokensToWords handles empty and mismatched input', () => {
+  assert.deepEqual(tokensToWords([], []), []);
+  assert.deepEqual(tokensToWords(undefined, undefined), []);
+  assert.deepEqual(tokensToWords(['a'], []), []);
+});
+test('the Parakeet engine has the engine shape', () => {
+  const e = createParakeetEngine('C:/nonexistent');
+  assert.equal(e.id, 'parakeet');
+  assert.equal(typeof e.transcribe, 'function');
+  assert.equal(typeof e.close, 'function');
+});
+
 (async () => {
   // Without whisper-cli on the path the engine reports a failure, not a throw.
   const e = createWhisperEngine(() => ({ whisperPath: 'C:/nonexistent/whisper-cli.exe' }));
@@ -55,6 +76,43 @@ test('the Whisper engine has the engine shape', () => {
     console.log('ok   a failed call still reports elapsedMs');
   } catch (err) { failed++; console.log('FAIL failed call shape\n     ', err.message); }
   await e.close();
+
+  // A model dir that does not exist reports a failure and never hangs or throws.
+  {
+    const bad = createParakeetEngine('C:/nonexistent-parakeet');
+    const r = await bad.transcribe({ wavPath: 'C:/nonexistent.wav', durationSeconds: 1 });
+    try {
+      assert.equal(r.ok, false);
+      assert.equal(typeof r.error, 'string');
+      assert.equal(typeof r.elapsedMs, 'number');
+      console.log('ok   Parakeet with a missing model reports a failure');
+    } catch (err) { failed++; console.log('FAIL Parakeet missing model\n     ', err.message); }
+    await bad.close();
+  }
+
+  const pDir = process.env.YAPANESE_PARAKEET_DIR;
+  const bDir = process.env.YAPANESE_BENCH_DIR;
+  if (!pDir || !bDir) {
+    console.log('skip Parakeet live test (set YAPANESE_PARAKEET_DIR and YAPANESE_BENCH_DIR)');
+  } else {
+    const wav = fs.readdirSync(bDir).filter((f) => f.endsWith('.clean.wav')).sort()[0];
+    const eng = createParakeetEngine(pDir);
+    try {
+      const t0 = Date.now();
+      const r = await eng.transcribe({ wavPath: path.join(bDir, wav), durationSeconds: 10 });
+      const first = Date.now() - t0;
+      assert.equal(r.ok, true, r.error);
+      assert.ok(r.text.length > 0, 'text');
+      assert.ok(r.words.length > 3, 'words');
+      assert.ok(r.words.every((w, i) => w.endMs >= w.startMs && (i === 0 || w.startMs >= r.words[i - 1].startMs)), 'word order');
+      const bad = await eng.transcribe({ wavPath: path.join(bDir, 'missing.wav'), durationSeconds: 1 });
+      assert.equal(bad.ok, false);
+      const again = await eng.transcribe({ wavPath: path.join(bDir, wav), durationSeconds: 10 });
+      assert.equal(again.ok, true, 'engine still works after a bad request');
+      console.log(`ok   Parakeet live: ${r.words.length} words, first call ${first} ms (incl. load), "${r.text.slice(0, 50)}"`);
+    } catch (err) { failed++; console.log('FAIL Parakeet live\n     ', err.message); }
+    await eng.close();
+  }
 
   if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
   console.log('\nall passed');
