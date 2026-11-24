@@ -30,30 +30,35 @@ const ps = (script) => execFileSync('powershell.exe', ['-NoProfile', '-Command',
 
 const words = (t) => t.toLowerCase().replace(/[^a-z0-9\s']/g, ' ').split(/\s+/).filter(Boolean);
 
-// languageMode lives in the settings store; swap it in and always restore.
-const settingsFile = path.join(process.env.APPDATA || '', 'yapanese', 'settings.json');
-let savedSettings = null;
-function applyMode() {
-  if (!mode) return;
-  savedSettings = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile) : false;
-  const cur = savedSettings ? JSON.parse(savedSettings.toString('utf8').replace(/^﻿/, '')) : {};
-  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-  fs.writeFileSync(settingsFile, JSON.stringify({ ...cur, languageMode: mode }, null, 2));
+// languageMode lives in the settings store (userData = %APPDATA%/Yapanese, the
+// productName); swap it in and put back only that key, after the app has exited.
+const { swapLanguageMode } = require('./lib/settings-swap');
+const settingsFile = path.join(process.env.APPDATA || '', 'Yapanese', 'settings.json');
+let swap = null;
+let app = null;
+function stopApp() {
+  return new Promise((resolve) => {
+    if (!app || app.exitCode !== null || app.signalCode) return resolve();
+    const t = setTimeout(resolve, 5000);
+    app.once('exit', () => { clearTimeout(t); resolve(); });
+    app.kill();
+  });
 }
-function restoreMode() {
-  if (savedSettings === null) return;
-  if (savedSettings === false) fs.rmSync(settingsFile, { force: true });
-  else fs.writeFileSync(settingsFile, savedSettings);
-  savedSettings = null;
+async function cleanup() {
+  await stopApp();
+  if (swap) swap.restore();
 }
-process.on('exit', restoreMode);
+process.on('exit', () => { if (swap) swap.restore(); });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  try { process.on(sig, () => { cleanup().then(() => process.exit(130)); }); } catch { /* not supported here */ }
+}
 
 (async () => {
-  applyMode();
+  if (mode) swap = swapLanguageMode(settingsFile, mode);
   console.log(`language mode: ${mode || '(as saved)'}`);
   const playlist = manifest.map((m) => `'${path.join(fixture, m.file).replace(/'/g, "''")}'`).join(',');
   const seconds = Math.ceil(manifest.length * 6) + 15;
-  const app = spawn(require('electron'), ['.', '--hidden'], {
+  app = spawn(require('electron'), ['.', '--hidden'], {
     cwd: path.join(__dirname, '..'),
     env: { ...process.env, YAPANESE_MEETING_TEST_SECONDS: String(seconds) },
     stdio: 'ignore',
@@ -80,7 +85,7 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
     const fresh = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => !before.has(f));
     if (fresh.length && /meeting: finished/.test(log.split('meeting: starting').pop())) file = path.join(dir, fresh[0]);
   }
-  app.kill();
+  await cleanup();
   if (!file) { console.log('FAIL: no finished transcript'); process.exit(1); }
   const text = fs.readFileSync(file, 'utf8');
   console.log(text);
@@ -126,4 +131,4 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
   const ok = (!scripted || acc >= 0.85) && labels.size === people && meLines.length === 0;
   console.log(ok ? 'PASS' : 'FAIL');
   process.exit(ok ? 0 : 1);
-})();
+})().catch(async (e) => { console.error(e); await cleanup(); process.exit(1); });

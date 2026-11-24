@@ -252,36 +252,39 @@ async function run() {
       : kind === 'whisper' ? whisperEngine(p[0], p[1] || 'auto')
       : kind === 'qwen3' ? await qwenEngine(p[0], p[1], p[2])
       : parakeetEngine(p[0]);
-    const row = { name: e.name };
-    for (const k of only) {
-      let err = 0; let n = 0; let ms = 0; let enRef = 0; let enKept = 0;
-      const worst = [];
-      for (const c of sets[k]) {
-        const t0 = Date.now();
-        let hyp = '';
-        try { hyp = await e.transcribe(c.path, c.seconds); } catch (x) { hyp = ''; if (isAppEngine(spec)) console.error(`  ${c.file}: ${x.message}`); }
-        ms += Date.now() - t0;
-        const ref = tokens(c.text);
-        const d = distance(ref, tokens(hyp));
-        err += d; n += ref.length;
-        const refEn = englishWords(c.text);
-        const hypEn = new Set(englishWords(hyp));
-        enRef += refEn.length;
-        enKept += refEn.filter((w) => hypEn.has(w)).length;
-        worst.push({ rate: d / ref.length, ref: c.text, hyp });
-      }
-      row[k] = { rate: err / n, ms: ms / sets[k].length, english: enRef ? enKept / enRef : null };
-      if (examples) {
-        console.log(`\n${e.name} — ${k}, worst:`);
-        for (const w of worst.sort((a, b) => b.rate - a.rate).slice(0, examples)) {
-          console.log(`  ${(w.rate * 100).toFixed(0)}% ref: ${w.ref.slice(0, 140)}\n       got: ${String(w.hyp).slice(0, 140)}`);
+    try {
+      const row = { name: e.name };
+      for (const k of only) {
+        let err = 0; let n = 0; let ms = 0; let enRef = 0; let enKept = 0;
+        const worst = [];
+        for (const c of sets[k]) {
+          const t0 = Date.now();
+          let hyp = '';
+          try { hyp = await e.transcribe(c.path, c.seconds); } catch (x) { hyp = ''; if (isAppEngine(spec)) console.error(`  ${c.file}: ${x.message}`); }
+          ms += Date.now() - t0;
+          const ref = tokens(c.text);
+          const d = distance(ref, tokens(hyp));
+          err += d; n += ref.length;
+          const refEn = englishWords(c.text);
+          const hypEn = new Set(englishWords(hyp));
+          enRef += refEn.length;
+          enKept += refEn.filter((w) => hypEn.has(w)).length;
+          worst.push({ rate: d / ref.length, ref: c.text, hyp });
+        }
+        row[k] = { rate: err / n, ms: ms / sets[k].length, english: enRef ? enKept / enRef : null };
+        if (examples) {
+          console.log(`\n${e.name} — ${k}, worst:`);
+          for (const w of worst.sort((a, b) => b.rate - a.rate).slice(0, examples)) {
+            console.log(`  ${(w.rate * 100).toFixed(0)}% ref: ${w.ref.slice(0, 140)}\n       got: ${String(w.hyp).slice(0, 140)}`);
+          }
         }
       }
+      row.isApp = isAppEngine(spec);
+      results.push(row);
+      console.log(`done: ${e.name}`);
+    } finally {
+      await e.stop?.();   // never leave a llama-server running after a failure
     }
-    await e.stop?.();
-    row.isApp = isAppEngine(spec);
-    results.push(row);
-    console.log(`done: ${e.name}`);
   }
 
   console.log('\nerror rate per set (Thai: per character, English: per word); "EN kept" = English words written in English\n');

@@ -155,43 +155,47 @@ async function run(dir, opts) {
   }
 
   const results = [];
-  for (const e of engines) {
-    const row = { name: e.name };
-    for (const c of conditions) {
-      let err = 0; let n = 0; let ms = 0; let audio = 0;
-      const misses = [];
-      for (const m of manifest) {
-        const file = path.join(dir, `${m.id}.${c}.wav`);
-        const t0 = Date.now();
-        const text = await e.transcribe(file, m.seconds);
-        ms += Date.now() - t0;
-        audio += m.seconds;
-        const s = errors(m.text, text);
-        err += s.errors; n += s.words;
-        if (s.errors) misses.push({ n: s.errors, ref: m.text.toLowerCase(), hyp: words(text).join(' ') });
+  try {
+    for (const e of engines) {
+      const row = { name: e.name };
+      for (const c of conditions) {
+        let err = 0; let n = 0; let ms = 0; let audio = 0;
+        const misses = [];
+        for (const m of manifest) {
+          const file = path.join(dir, `${m.id}.${c}.wav`);
+          const t0 = Date.now();
+          const text = await e.transcribe(file, m.seconds);
+          ms += Date.now() - t0;
+          audio += m.seconds;
+          const s = errors(m.text, text);
+          err += s.errors; n += s.words;
+          if (s.errors) misses.push({ n: s.errors, ref: m.text.toLowerCase(), hyp: words(text).join(' ') });
+        }
+        row[c] = { wer: err / n, msPerClip: ms / manifest.length, speed: audio / (ms / 1000) };
+        if (opts.examples) {
+          console.log(`
+  ${e.name} — worst ${c} clips:`);
+          for (const x of misses.sort((a, b) => b.n - a.n).slice(0, opts.examples)) console.log(`  ${x.n} | ref: ${x.ref}
+      | got: ${x.hyp}`);
+        }
       }
-      row[c] = { wer: err / n, msPerClip: ms / manifest.length, speed: audio / (ms / 1000) };
-      if (opts.examples) {
-        console.log(`
-${e.name} — worst ${c} clips:`);
-        for (const x of misses.sort((a, b) => b.n - a.n).slice(0, opts.examples)) console.log(`  ${x.n} | ref: ${x.ref}
-    | got: ${x.hyp}`);
+      let invented = 0;
+      const inventedText = [];
+      for (const z of empties) {
+        const text = await e.transcribe(path.join(dir, `${z}.wav`), 8);
+        const w = words(text);
+        invented += w.length;
+        if (w.length) inventedText.push(`${z}: "${text.trim().slice(0, 60)}"`);
       }
+      row.invented = invented;
+      row.isApp = !!e.isApp;
+      row.inventedText = inventedText;
+      results.push(row);
+      console.log(`done: ${e.name}`);
     }
-    let invented = 0;
-    const inventedText = [];
-    for (const z of empties) {
-      const text = await e.transcribe(path.join(dir, `${z}.wav`), 8);
-      const w = words(text);
-      invented += w.length;
-      if (w.length) inventedText.push(`${z}: "${text.trim().slice(0, 60)}"`);
-    }
-    row.invented = invented;
-    row.isApp = !!e.isApp;
-    if (e.stop) await e.stop();
-    row.inventedText = inventedText;
-    results.push(row);
-    console.log(`done: ${e.name}`);
+  } finally {
+    // Always release the engines (a llama-server must not outlive a failed run).
+    for (const e of engines) if (e.stop) await e.stop();
   }
 
   console.log(`\n${manifest.length} clips per condition, ${(manifest.reduce((s, m) => s + m.seconds, 0) / manifest.length).toFixed(1)} s average\n`);
