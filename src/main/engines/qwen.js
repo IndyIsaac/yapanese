@@ -99,12 +99,28 @@ function createQwenEngine({
     const rec = { child, port, ready: false, alive: true, error: null };
     srv = rec;
     child.on('error', (err) => { rec.error = err.message; rec.alive = false; });
-    child.on('exit', () => { rec.alive = false; if (srv === rec) { srv = null; startP = null; } });
+    // During startup launch() sees the death itself and cleans up; only a ready
+    // server's exit resets shared state here.
+    child.on('exit', () => { rec.alive = false; if (rec.ready && srv === rec) { srv = null; startP = null; } });
     log(`[qwen] llama-server pid ${child.pid} on port ${port}`);
 
+    try {
+      await waitHealthy(rec, offset);
+    } catch (err) {
+      // Clean up only this launch's own server.
+      killChild(child);
+      if (srv === rec) srv = null;
+      throw err;
+    }
+    rec.ready = true;
+    return rec;
+  }
+
+  async function waitHealthy(rec, offset) {
+    const { port } = rec;
     const t0 = Date.now();
     for (;;) {
-      if (closed) { killChild(child); throw new Error('Qwen engine is closed'); }
+      if (closed) throw new Error('Qwen engine is closed');
       if (!rec.alive) {
         const tail = logTail(offset);
         throw new Error(`llama-server exited during startup${rec.error ? ` (${rec.error})` : ''}${tail ? `: ${tail}` : ''}`);
@@ -113,13 +129,10 @@ function createQwenEngine({
       try { ok = (await httpJson({ port, method: 'GET', urlPath: '/health', timeoutMs: 2000 })).status === 200; } catch { /* not up yet */ }
       if (ok) break;
       if (Date.now() - t0 > healthTimeoutMs) {
-        killChild(child);
         throw new Error(`llama-server was not ready after ${Math.round(healthTimeoutMs / 1000)} s: ${logTail(offset)}`);
       }
       await delay(500);
     }
-    rec.ready = true;
-    return rec;
   }
 
   function start() {
@@ -127,7 +140,6 @@ function createQwenEngine({
     if (!startP) {
       const p = launch().then(() => undefined, (err) => {
         if (startP === p) startP = null;
-        if (srv && !srv.ready) { killChild(srv.child); srv = null; }
         throw err;
       });
       startP = p;

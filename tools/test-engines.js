@@ -181,6 +181,60 @@ test('the Qwen engine has the engine shape', () => {
     try { fs.unlinkSync(wav); fs.unlinkSync(logPath); } catch {}
   }
 
+  // A live-but-failing server: the request fails (500 or dropped socket), the engine restarts once and retries.
+  {
+    const os = require('node:os');
+    const wav = path.join(os.tmpdir(), `yap-qwen-f-${process.pid}.wav`);
+    fs.writeFileSync(wav, Buffer.alloc(100));
+    const cases = [
+      ['non-200 answer', { FAKE_LLAMA_MODE: '500' }, 1],
+      ['dropped connection', { FAKE_LLAMA_MODE: 'drop' }, 1],
+      ['two concurrent failing requests share one restart', { FAKE_LLAMA_MODE: '500' }, 2],
+    ];
+    for (const [name, env, concurrency] of cases) {
+      const count = path.join(os.tmpdir(), `yap-qwen-count-${process.pid}.txt`);
+      try { fs.unlinkSync(count); } catch {}
+      Object.assign(process.env, env, { FAKE_LLAMA_COUNT: count, FAKE_LLAMA_FAIL_FIRST: '1' });
+      const eng = createQwenEngine({
+        runtimeDir: os.tmpdir(), model: 'u', mmproj: 'u', logPath: path.join(os.tmpdir(), `yap-qwen-f-${process.pid}.log`),
+        serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'fake-llama-server.js')],
+      });
+      try {
+        await eng.start();
+        const pid1 = eng.pid();
+        const rs = await Promise.all(Array.from({ length: concurrency }, () => eng.transcribe({ wavPath: wav })));
+        for (const r of rs) { assert.equal(r.ok, true, r.error); assert.equal(r.text, 'hello'); }
+        assert.notEqual(eng.pid(), pid1, 'restarted');
+        assert.equal(fs.readFileSync(count, 'utf8').split('\n').filter(Boolean).length, 2, 'exactly one restart');
+        console.log(`ok   Qwen restarts exactly once and retries: ${name}`);
+      } catch (err) { failed++; console.log(`FAIL Qwen ${name}\n     `, err.message); }
+      await eng.close();
+      try { fs.unlinkSync(count); } catch {}
+    }
+    // Kill and transcribe at once: the request meets a dead port and still succeeds after one restart.
+    delete process.env.FAKE_LLAMA_FAIL_FIRST; delete process.env.FAKE_LLAMA_MODE;
+    const count = path.join(os.tmpdir(), `yap-qwen-count-${process.pid}.txt`);
+    try { fs.unlinkSync(count); } catch {}
+    process.env.FAKE_LLAMA_COUNT = count;
+    const eng = createQwenEngine({
+      runtimeDir: os.tmpdir(), model: 'u', mmproj: 'u', logPath: path.join(os.tmpdir(), `yap-qwen-f-${process.pid}.log`),
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'fake-llama-server.js')],
+    });
+    try {
+      await eng.start();
+      const pid1 = eng.pid();
+      process.kill(pid1);
+      const r = await eng.transcribe({ wavPath: wav });
+      assert.equal(r.ok, true, r.error);
+      assert.notEqual(eng.pid(), pid1);
+      assert.equal(fs.readFileSync(count, 'utf8').split('\n').filter(Boolean).length, 2, 'exactly one respawn');
+      console.log('ok   Qwen recovers when the server is killed right before a request');
+    } catch (err) { failed++; console.log('FAIL Qwen kill-then-request\n     ', err.message); }
+    await eng.close();
+    delete process.env.FAKE_LLAMA_COUNT;
+    try { fs.unlinkSync(count); fs.unlinkSync(wav); } catch {}
+  }
+
   const pDir = process.env.YAPANESE_PARAKEET_DIR;
   const bDir = process.env.YAPANESE_BENCH_DIR;
   if (!pDir || !bDir) {
@@ -223,8 +277,7 @@ test('the Qwen engine has the engine shape', () => {
       assert.equal(r.ok, true, r.error);
       assert.match(r.text, /[฀-๿]/, 'Thai characters');
       const pid = eng.pid();
-      process.kill(pid);
-      await new Promise((res) => setTimeout(res, 500));
+      process.kill(pid); // no wait: the request meets the dead server
       const t1 = Date.now();
       const r2 = await eng.transcribe({ wavPath: wav, durationSeconds: 10 });
       const warm = Date.now() - t1;
