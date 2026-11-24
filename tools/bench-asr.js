@@ -5,6 +5,7 @@
  *
  *   node tools/bench-asr.js prepare <LibriSpeech dir> <outDir> [--n 90]
  *   node tools/bench-asr.js run <outDir> --parakeet <modelDir> [--parakeet <modelDir> ...]
+ *   node tools/bench-asr.js run <outDir> --engines app:en [--gate]
  *
  * prepare: picks n read-speech clips (2-15 s, many speakers) with their known
  *   text, and writes three versions of each: clean, "call" (Opus 24 kbps, like a
@@ -14,7 +15,11 @@
  * run: Whisper through the app's own code path (src/main/whisper.js: whisper-cli,
  *   current model, balanced preset, voice detection on: a fresh process per
  *   clip, exactly like a dictation) against each Parakeet model, loaded once and
- *   kept in memory, as it would be in the app. Reports word error rate per
+ *   kept in memory, as it would be in the app. --engines app:en runs the app's
+ *   real engine layer instead (Parakeet, built from setup.paths() as the app
+ *   does); --gate then prints PASS/FAIL for each English-mode gate (WER <= 2.0%
+ *   clean, <= 2.5% call and noisy, 0 invented words) and exits 1 if any fails.
+ *   Reports word error rate per
  *   condition, time per clip, and words invented over silence/noise.
  */
 
@@ -111,6 +116,12 @@ async function run(dir, opts) {
       },
     });
   }
+  for (const kind of opts.apps) {
+    const { createAppEngine } = require('./lib/app-engine');
+    const app = createAppEngine(kind);
+    app.isApp = true;
+    engines.push(app);
+  }
   for (const modelDir of opts.parakeet) {
     const sherpa = require('sherpa-onnx-node');
     const loadStart = Date.now();
@@ -176,6 +187,8 @@ ${e.name} — worst ${c} clips:`);
       if (w.length) inventedText.push(`${z}: "${text.trim().slice(0, 60)}"`);
     }
     row.invented = invented;
+    row.isApp = !!e.isApp;
+    if (e.stop) await e.stop();
     row.inventedText = inventedText;
     results.push(row);
     console.log(`done: ${e.name}`);
@@ -192,6 +205,14 @@ ${e.name} — worst ${c} clips:`);
     console.log(r.name.slice(0, 64).padEnd(64), cell(r.clean), cell(r.call), cell(r.noisy), String(ms).padStart(8), `${speed}x`.padStart(7), String(r.invented).padStart(9));
     for (const t of r.inventedText) console.log('   invented on', t);
   }
+  let gatesFailed = false;
+  if (opts.gate) {
+    const { englishGates, printGates } = require('./lib/gates');
+    const appRows = results.filter((r) => r.isApp);
+    if (!appRows.length) { console.error('--gate needs --engines app:en'); gatesFailed = true; }
+    for (const r of appRows) if (!printGates(r.name, englishGates(r))) gatesFailed = true;
+  }
+  if (gatesFailed) process.exitCode = 1;
   if (engines.sample) {
     const s = engines.sample;
     console.log(`\nParakeet output carries: ${Object.keys(s).join(', ')} (word timing ${Array.isArray(s.timestamps) && s.timestamps.length ? 'yes' : 'no'})`);
@@ -203,11 +224,12 @@ if (cmd === 'prepare') {
   prepare(rest[0], rest[1], n);
 } else if (cmd === 'run') {
   const parakeet = [];
+  const apps = rest.includes('--engines') ? rest[rest.indexOf('--engines') + 1].split(',') : [];
   rest.forEach((a, i) => { if (a === '--parakeet') parakeet.push(rest[i + 1]); });
   const threads = rest.includes('--threads') ? Number(rest[rest.indexOf('--threads') + 1]) : 4;
   const only = rest.includes('--only') ? rest[rest.indexOf('--only') + 1] : null;
   const examples = rest.includes('--examples') ? Number(rest[rest.indexOf('--examples') + 1]) : 0;
-  run(rest[0], { parakeet, threads, only, examples, noWhisper: rest.includes('--no-whisper') }).catch((e) => { console.error(e); process.exit(1); });
+  run(rest[0], { parakeet, apps, gate: rest.includes('--gate'), threads, only, examples, noWhisper: rest.includes('--no-whisper') || apps.length > 0 }).catch((e) => { console.error(e); process.exit(1); });
 } else {
   console.error('usage: see the comment at the top of tools/bench-asr.js');
   process.exit(2);

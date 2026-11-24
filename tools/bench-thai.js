@@ -6,15 +6,23 @@
  * in Thai script.
  *
  *   node tools/bench-thai.js prepare <workDir> --fleurs <dir with dev.tsv + dev/> --cs <dir with concat.N.wav + metadata.jsonl> --en <bench-asr dir>
- *   node tools/bench-thai.js run <workDir> --engines whisper:<model.bin>:<lang>,qwen3:<llama dir>:<model.gguf>:<mmproj.gguf>,parakeet:<dir>
+ *   node tools/bench-thai.js run <workDir> --engines whisper|<model.bin>|<lang>,qwen3|<llama dir>|<model.gguf>|<mmproj.gguf>,parakeet|<dir>
+ *   node tools/bench-thai.js run <workDir> --engines app:th-en [--sets th,en,mix,cs,tinglish] [--gate]
  *
  * Test sets (prepare):
  *   th   real Thai speakers (Google FLEURS), read sentences
  *   en   real English speakers (LibriSpeech, from tools/bench-asr.js)
  *   mix  one Thai sentence then one English sentence in the same clip, real
  *        voices: switching language between sentences, as in a meeting
+ *   tinglish  (optional) your own voice, made with tools/make-tinglish-fixture.js,
+ *        read from tools/fixtures/tinglish (or --tinglish <dir>) when it exists
  *   cs   switching mid-sentence ("แม้ว่าระบบ AI has strong connotation...",
  *        CS-FLEURS, synthetic voices): Tinglish
+ *
+ * app:en / app:th-en run the app's real engine layer (src/main/engines, built from
+ * setup.paths()). --gate prints PASS/FAIL for the Thai-mode gates (Thai CER <= 8%
+ * on th, English WER <= 2.5% on en; mix, cs and tinglish are reported, not gated)
+ * and exits 1 if any fails.
  *
  * Score: errors over tokens, where each Thai character and each English word is
  * a token (Thai has no spaces, so character error is the standard). For mixed
@@ -25,6 +33,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const { createAppEngine, isAppEngine } = require('./lib/app-engine');
 const { execFileSync, spawn } = require('node:child_process');
 
 const args = process.argv.slice(2);
@@ -219,14 +228,28 @@ function parakeetEngine(dir) {
 
 // ------------------------------------------------------------------ run
 
-async function run() {
+/** Sets from <workDir>/manifest.json, plus the Tinglish set when it has been built.
+ *  Each clip gets an absolute `path`. */
+function loadSets() {
   const sets = JSON.parse(fs.readFileSync(path.join(work, 'manifest.json'), 'utf8'));
+  for (const list of Object.values(sets)) for (const c of list) c.path = path.join(work, c.file);
+  const tdir = opt('--tinglish') || path.join(__dirname, 'fixtures', 'tinglish');
+  if (!sets.tinglish && fs.existsSync(path.join(tdir, 'manifest.json'))) {
+    sets.tinglish = JSON.parse(fs.readFileSync(path.join(tdir, 'manifest.json'), 'utf8')).map((c) => ({ ...c, path: path.join(tdir, c.file) }));
+  }
+  return sets;
+}
+
+async function run() {
+  const sets = loadSets();
   const only = opt('--sets') ? opt('--sets').split(',') : Object.keys(sets);
+  for (const k of only) if (!sets[k]) { console.error(`no "${k}" set (have: ${Object.keys(sets).join(', ')})`); process.exit(2); }
   const examples = Number(opt('--examples') || 0);
   const results = [];
   for (const spec of opt('--engines').split(',')) {
     const [kind, ...p] = spec.split('|');
-    const e = kind === 'whisper' ? whisperEngine(p[0], p[1] || 'auto')
+    const e = isAppEngine(spec) ? createAppEngine(spec, { logPath: path.join(work, 'llama-server.log') })
+      : kind === 'whisper' ? whisperEngine(p[0], p[1] || 'auto')
       : kind === 'qwen3' ? await qwenEngine(p[0], p[1], p[2])
       : parakeetEngine(p[0]);
     const row = { name: e.name };
@@ -236,7 +259,7 @@ async function run() {
       for (const c of sets[k]) {
         const t0 = Date.now();
         let hyp = '';
-        try { hyp = await e.transcribe(path.join(work, c.file), c.seconds); } catch (x) { hyp = ''; }
+        try { hyp = await e.transcribe(c.path, c.seconds); } catch (x) { hyp = ''; if (isAppEngine(spec)) console.error(`  ${c.file}: ${x.message}`); }
         ms += Date.now() - t0;
         const ref = tokens(c.text);
         const d = distance(ref, tokens(hyp));
@@ -255,18 +278,28 @@ async function run() {
         }
       }
     }
-    e.stop?.();
+    await e.stop?.();
+    row.isApp = isAppEngine(spec);
     results.push(row);
     console.log(`done: ${e.name}`);
   }
 
   console.log('\nerror rate per set (Thai: per character, English: per word); "EN kept" = English words written in English\n');
-  console.log('engine'.padEnd(58), ...only.map((k) => k.padStart(8)), '  EN kept(mix/cs)', ' ms/clip');
+  console.log('engine'.padEnd(58), ...only.map((k) => k.padStart(8)), '  EN kept(mix/cs/tinglish)', ' ms/clip');
   for (const r of results) {
     const cells = only.map((k) => `${(r[k].rate * 100).toFixed(1)}%`.padStart(8));
-    const kept = ['mix', 'cs'].filter((k) => r[k]).map((k) => `${(r[k].english * 100).toFixed(0)}%`).join('/');
+    const kept = ['mix', 'cs', 'tinglish'].filter((k) => r[k]).map((k) => `${(r[k].english * 100).toFixed(0)}%`).join('/');
     const ms = Math.round(only.reduce((s, k) => s + r[k].ms, 0) / only.length);
     console.log(r.name.slice(0, 58).padEnd(58), ...cells, kept.padStart(17), String(ms).padStart(8));
+  }
+
+  if (args.includes('--gate')) {
+    const { thaiGates, printGates } = require('./lib/gates');
+    const appRows = results.filter((r) => r.isApp);
+    let failed = !appRows.length;
+    if (failed) console.error('--gate needs --engines app:th-en');
+    for (const r of appRows) if (!printGates(r.name, thaiGates(r))) failed = true;
+    if (failed) process.exitCode = 1;
   }
 }
 

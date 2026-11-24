@@ -5,7 +5,10 @@
 // loopback captures it as the call, then check the saved transcript names the
 // right number of people and puts each line under the right one.
 //
-//   node tools/test-meeting-speakers-e2e.js <fixtureDir> [--shot <png>]
+//   node tools/test-meeting-speakers-e2e.js <fixtureDir> [--shot <png>] [--mode en|th-en]
+//
+// --mode sets languageMode in the app's settings.json for the run (the app has
+// no env hook for it) and puts the file back exactly as it was afterwards.
 //
 // Needs the voiceprint model installed (the app fetches it on first launch).
 
@@ -17,6 +20,8 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const fixture = args[0];
 const shot = args.includes('--shot') ? args[args.indexOf('--shot') + 1] : null;
+const mode = args.includes('--mode') ? args[args.indexOf('--mode') + 1] : null;
+if (mode && mode !== 'en' && mode !== 'th-en') { console.error('--mode must be en or th-en'); process.exit(2); }
 const manifest = JSON.parse(fs.readFileSync(path.join(fixture, 'manifest.json'), 'utf8').replace(/^﻿/, ''));
 const dir = path.join(os.homedir(), 'Documents', 'Yapanese Meetings');
 const before = new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
@@ -25,7 +30,27 @@ const ps = (script) => execFileSync('powershell.exe', ['-NoProfile', '-Command',
 
 const words = (t) => t.toLowerCase().replace(/[^a-z0-9\s']/g, ' ').split(/\s+/).filter(Boolean);
 
+// languageMode lives in the settings store; swap it in and always restore.
+const settingsFile = path.join(process.env.APPDATA || '', 'yapanese', 'settings.json');
+let savedSettings = null;
+function applyMode() {
+  if (!mode) return;
+  savedSettings = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile) : false;
+  const cur = savedSettings ? JSON.parse(savedSettings.toString('utf8').replace(/^﻿/, '')) : {};
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...cur, languageMode: mode }, null, 2));
+}
+function restoreMode() {
+  if (savedSettings === null) return;
+  if (savedSettings === false) fs.rmSync(settingsFile, { force: true });
+  else fs.writeFileSync(settingsFile, savedSettings);
+  savedSettings = null;
+}
+process.on('exit', restoreMode);
+
 (async () => {
+  applyMode();
+  console.log(`language mode: ${mode || '(as saved)'}`);
   const playlist = manifest.map((m) => `'${path.join(fixture, m.file).replace(/'/g, "''")}'`).join(',');
   const seconds = Math.ceil(manifest.length * 6) + 15;
   const app = spawn(require('electron'), ['.', '--hidden'], {
@@ -67,7 +92,10 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
   // searching forward only: the script and the transcript run in the same
   // order, so a late "Okay." must not match an early turn that also says okay.
   let from = 0;
-  const pairs = manifest.map((m) => {
+  // Fixtures without a script (tools/make-libri-fixture.js) cannot be paired up:
+  // only the number of people and the echoes are checked.
+  const scripted = manifest.every((m) => m.text);
+  const pairs = scripted ? manifest.map((m) => {
     const w = words(m.text);
     let best = -1;
     let score = 0;
@@ -80,7 +108,7 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
     if (score < 0.5) return { truth: m.speaker, label: null };
     from = best;
     return { truth: m.speaker, label: turns[best].label };
-  });
+  }) : [];
   const found = pairs.filter((p) => p.label);
   const counts = new Map();
   for (const p of found) counts.set(`${p.label}|${p.truth}`, (counts.get(`${p.label}|${p.truth}`) || 0) + 1);
@@ -93,8 +121,9 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
   const people = new Set(manifest.map((m) => m.speaker)).size;
   const labels = new Set(turns.filter((t) => t.label !== 'Me').map((t) => t.label));
   const acc = right / manifest.length;
-  console.log(`transcribed ${found.length}/${manifest.length} lines; ${(acc * 100).toFixed(0)}% under the right person; ${labels.size} people found (${[...labels].join(', ')}); ${meLines.length} echoed "Me" turns`);
-  const ok = acc >= 0.85 && labels.size === people && meLines.length === 0;
+  const said = scripted ? `transcribed ${found.length}/${manifest.length} lines; ${(acc * 100).toFixed(0)}% under the right person` : 'no script in this fixture, right-person not scored';
+  console.log(`${said}; ${labels.size} people found (${[...labels].join(', ')}); ${meLines.length} echoed "Me" turns`);
+  const ok = (!scripted || acc >= 0.85) && labels.size === people && meLines.length === 0;
   console.log(ok ? 'PASS' : 'FAIL');
   process.exit(ok ? 0 : 1);
 })();
