@@ -234,10 +234,19 @@ function judge(lines, mic, loop) {
   });
 }
 
-/** Lines without the Me lines that are only the call heard through the speakers. */
-function dropBleed(lines, mic, loop) {
+/** The lines split into those kept and the Me lines that are only the call
+ *  heard through the speakers. */
+function splitBleed(lines, mic, loop) {
   const verdicts = judge(lines, mic, loop);
-  return lines.filter((_, i) => !verdicts[i].bleed);
+  return {
+    kept: lines.filter((_, i) => !verdicts[i].bleed),
+    dropped: lines.filter((_, i) => verdicts[i].bleed),
+  };
 }
 
-module.exports = { createLevels, dropBleed, judge, coupling, noiseFloor, MARGIN_DB };
+/** Lines without the Me lines that are only the call heard through the speakers. */
+function dropBleed(lines, mic, loop) {
+  return splitBleed(lines, mic, loop).kept;
+}
+
+module.exports = { createLevels, dropBleed, splitBleed, judge, coupling, noiseFloor, MARGIN_DB };

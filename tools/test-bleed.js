@@ -12,7 +12,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { createLevels, dropBleed } = require('../src/main/bleed');
+const { createLevels, dropBleed, splitBleed } = require('../src/main/bleed');
 
 let failed = 0;
 function test(name, fn) {
@@ -99,6 +99,15 @@ test('a Me line that is only the call heard through the speakers is dropped', ()
   const mic = micAudio(loop);
   const lines = [them(5000, 8000), me(5040, 8040, 'garbled copy of the call')];
   assert.deepEqual(kept(dropBleed(lines, levelsOf(mic), levelsOf(loop))), ['Them@5000']);
+});
+
+test('splitBleed returns the dropped lines too, so they can be listed', () => {
+  const loop = callAudio();
+  const mic = micAudio(loop);
+  const lines = [them(5000, 8000), me(5040, 8040, 'garbled copy of the call')];
+  const { kept: k, dropped } = splitBleed(lines, levelsOf(mic), levelsOf(loop));
+  assert.deepEqual(kept(k), ['Them@5000']);
+  assert.deepEqual(dropped.map((l) => l.text), ['garbled copy of the call']);
 });
 
 test('every bleed line across the call is dropped, short ones too', () => {

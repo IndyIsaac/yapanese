@@ -140,7 +140,9 @@ function formatClock(ms) {
 
 /** Consecutive lines from one speaker read as one turn. A line's `label`
  *  (Speaker 2, a name) wins over its side of the call (Me / Them). */
-function formatTranscript({ title, lines }) {
+const REMOVED_HEADING = 'Removed as speaker echo (check if any of these were you):';
+
+function formatTranscript({ title, lines, removed = [] }) {
   const turns = [];
   for (const l of mergeLines(dropEchoes(lines))) {
     const who = l.label || l.speaker;
@@ -149,7 +151,12 @@ function formatTranscript({ title, lines }) {
     else turns.push({ speaker: who, startMs: l.startMs, text: l.text });
   }
   const body = turns.map((t) => `[${formatClock(t.startMs)}] ${t.speaker}: ${t.text}`);
-  return [title, '', ...body, ''].join('\n');
+  // Lines dropped as speaker echo stay recoverable: a real sentence of the
+  // user's wrongly judged as echo must not vanish from the saved transcript.
+  const tail = removed.length
+    ? ['', REMOVED_HEADING, ...removed.map((l) => `[${formatClock(l.startMs)}] ${l.speaker}: ${l.text}`)]
+    : [];
+  return [title, '', ...body, ...tail, ''].join('\n');
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -227,7 +234,10 @@ function createSession({
       label: voices.displayLabel(l, { voices: heard, names }),
     }));
   };
-  const text = () => formatTranscript({ title, lines: view() });
+  /** Me lines judged to be the call heard through the speakers: hidden from
+   *  the live view, listed at the end of the saved transcript. */
+  const removedAsEcho = () => bleed.splitBleed(lines, levels.Me, levels.Them).dropped;
+  const text = () => formatTranscript({ title, lines: view(), removed: removedAsEcho() });
   const write = () => {
     try { fs.writeFileSync(filePath, text(), 'utf8'); }
     catch (err) { log('meeting: write failed —', err.message); }
@@ -348,10 +358,12 @@ function createSession({
 
     async finish() {
       await queue;
-      const bled = lines.length - bleed.dropBleed(lines, levels.Me, levels.Them).length;
+      const bledLines = removedAsEcho();
+      const bled = bledLines.length;
       const c = bleed.coupling(levels.Me, levels.Them);
       log(`meeting: speaker bleed — dropped ${bled} Me lines; coupling ${c == null ? 'n/a' : `${c.toFixed(1)} dB`};`,
         `${quietSegments} quiet segments kept as levels`);
+      if (bled) log(`meeting: lines removed as speaker echo (listed at the end of the transcript) at ${bledLines.map((l) => formatClock(l.startMs)).join(', ')}`);
       regroupVoices();
       write();
       return { filePath, text: text(), lineCount: lines.length, segments, failures };

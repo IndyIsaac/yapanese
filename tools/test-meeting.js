@@ -110,6 +110,15 @@ test('formatTranscript groups consecutive lines from the same speaker', () => {
   ].join('\n'));
 });
 
+test('formatTranscript lists removed lines in a marked section, and omits it when there are none', () => {
+  const lines = [{ startMs: 1000, endMs: 2000, text: 'Hello.', speaker: 'Them' }];
+  const none = formatTranscript({ title: 'T', lines, removed: [] });
+  assert.equal(none, formatTranscript({ title: 'T', lines }));
+  assert.ok(!/Removed/.test(none));
+  const text = formatTranscript({ title: 'T', lines, removed: [{ startMs: 65000, endMs: 66000, text: 'was this me?', speaker: 'Me' }] });
+  assert.equal(text, ['T', '', '[0:00:01] Them: Hello.', '', 'Removed as speaker echo (check if any of these were you):', '[0:01:05] Me: was this me?', ''].join('\n'));
+});
+
 test('meetingFileName is filesystem-safe and sortable', () => {
   const d = new Date(2026, 10, 15, 9, 5);
   assert.equal(meetingFileName(d), '2026-11-15 0905 Meeting.txt');
@@ -299,7 +308,14 @@ await testAsync('session drops Me lines that are the call heard through the spea
   const mine = session.lines().filter((l) => l.speaker === 'Me').map((l) => l.startMs);
   assert.deepEqual(mine, [12200, 14200], 'only the lines where I spoke are left');
   assert.equal(session.lines().filter((l) => l.speaker === 'Them').length, 8);
-  assert.deepEqual([...res.text.matchAll(/\[(\S+)\] Me: /g)].map((m) => m[1]), ['0:00:12', '0:00:14']);
+  // The Me lines in the body (before the removed section) are only mine.
+  const [body, removed] = res.text.split('Removed as speaker echo (check if any of these were you):');
+  assert.deepEqual([...body.matchAll(/\[(\S+)\] Me: /g)].map((m) => m[1]), ['0:00:12', '0:00:14']);
+  // Dropped lines are not silently lost: they are listed at the end, in time order.
+  assert.ok(removed, 'the removed section is present');
+  assert.deepEqual([...removed.matchAll(/\[(\S+)\] Me: (.+)/g)].map((m) => `${m[1]} ${m[2]}`),
+    ['0:00:00 mine first.', '0:00:02 mine second.', '0:00:04 mine first.', '0:00:06 mine second.', '0:00:08 mine first.', '0:00:10 mine second.']);
+  assert.equal(fs.readFileSync(session.filePath, 'utf8'), res.text, 'and in the saved file');
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
