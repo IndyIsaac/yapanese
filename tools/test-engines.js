@@ -219,6 +219,32 @@ test('nextModeState: an invalid mode changes nothing', () => {
     assert.equal(state.made.length, 0);
   });
 
+  await mgrTest('manager: release then immediate warm leaves one live Qwen, started only after the old close finished', async () => {
+    const order = [];
+    let open = 0;
+    const mk = (n) => {
+      const e = fake('qwen', { ok: true, text: 'q' });
+      e.start = async () => { order.push(`start${n}`); open++; };
+      e.close = async () => { order.push(`close${n}-begin`); await new Promise((r) => setTimeout(r, 40)); order.push(`close${n}-end`); open--; };
+      return e;
+    };
+    const made = [mk(1), mk(2)]; let i = 0;
+    const { mgr } = rig({ mode: 'th-en' });
+    const m2 = createEngineManager({
+      getSettings: () => ({ languageMode: 'th-en' }),
+      setup: { installed: () => ({ qwen: true }), paths: () => ({}) },
+      factories: { qwen: () => made[i++], parakeet: () => fake('p', {}), whisper: () => fake('w', {}) },
+    });
+    m2.warm('qwen');
+    const rel = m2.release('qwen');
+    m2.warm('qwen');
+    await rel; await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(order, ['start1', 'close1-begin', 'close1-end', 'start2']);
+    assert.equal(open, 1);
+    assert.equal(i, 2, 'a fresh engine object');
+    await m2.close();
+  });
+
   // --- language controller: the switch, the download and its failure ---
   const { createLanguageController } = require('../src/main/engines/language');
   const langRig = ({ mode = 'en', qwen = false, total = 1000 } = {}) => {
@@ -308,6 +334,32 @@ test('nextModeState: an invalid mode changes nothing', () => {
     assert.equal(s.toasts.length, 0);
     ctl.set('en');
     assert.deepEqual(s.calls, ['start', 'stop']);
+  });
+  await mgrTest('language: progress ticks do not call onChange (tray rebuild); real changes do', async () => {
+    const { s, ctl } = langRig({ total: 1000 });
+    ctl.set('th-en');
+    const base = s.changes;
+    const { onProgress } = s.installs[0];
+    for (let k = 0; k < 5; k++) { s.t = k * 300; onProgress({ id: 'qwen', phase: 'download', received: k * 10, total: 800 }); }
+    assert.ok(s.events.length >= 5, 'windows still hear progress');
+    assert.equal(s.changes, base);
+    s.installs[0].resolve({ ok: false, error: 'x' });
+    await tick();
+    assert.equal(s.changes, base + 1);
+  });
+  await mgrTest('language: a cancelled download or one finishing after a switch to English records the error without a toast', async () => {
+    let r = langRig();
+    r.ctl.set('th-en');
+    r.s.installs[0].resolve({ ok: false, error: 'cancelled' });
+    await tick();
+    assert.equal(r.s.toasts.length, 1, 'only the downloading toast');
+    assert.equal(r.ctl.state().error, 'cancelled');
+    r = langRig();
+    r.ctl.set('th-en'); r.ctl.set('en');
+    r.s.installs[0].resolve({ ok: false, error: 'network down' });
+    await tick();
+    assert.equal(r.s.toasts.length, 1);
+    assert.equal(r.ctl.state().error, 'network down');
   });
   await mgrTest('language: an invalid mode is ignored', async () => {
     const { s, ctl } = langRig();

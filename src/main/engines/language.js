@@ -34,9 +34,11 @@ function createLanguageController({
   function state() {
     return { mode: mode(), installed: ready(), downloading: downloading ? { ...downloading } : null, error };
   }
-  function changed() {
+  /** `tick` is a progress update: it goes to the windows but not to onChange,
+   *  which rebuilds the tray menu and must not do that four times a second. */
+  function changed({ tick = false } = {}) {
     try { broadcast(state()); } catch (err) { log('language: broadcast failed —', err.message); }
-    try { onChange(); } catch {}
+    if (!tick) { try { onChange(); } catch {} }
   }
   const safe = (fn, what) => { try { return fn(); } catch (err) { log(`language: ${what} failed —`, err.message); } };
 
@@ -50,7 +52,7 @@ function createLanguageController({
     const received = Object.values(steps).reduce((n, x) => n + x.received, 0);
     downloading = { received: Math.min(received, downloading.total), total: downloading.total };
     const t = now();
-    if (t - lastProgress >= PROGRESS_EVERY_MS) { lastProgress = t; changed(); }
+    if (t - lastProgress >= PROGRESS_EVERY_MS) { lastProgress = t; changed({ tick: true }); }
   }
 
   function finish(res) {
@@ -63,7 +65,10 @@ function createLanguageController({
     } else {
       error = (res && res.error) || 'the Thai model files are missing after the download';
       log('language: Thai download failed —', error);
-      notify('error', `Thai mode could not finish downloading (${error}). Using the standard model. Turn Thai mode on again to retry.`);
+      // A cancel (the Setup screen's button) or a switch back to English is not
+      // news; a real failure while Thai is wanted is. The error is recorded either way.
+      const cancelled = /cancel|abort/i.test(error);
+      if (!cancelled && mode() === 'th-en') notify('error', `Thai mode could not finish downloading (${error}). Using the standard model. Turn Thai mode on again to retry.`);
     }
     changed();
   }

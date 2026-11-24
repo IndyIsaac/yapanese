@@ -26,6 +26,7 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     whisper: (get) => require('./whisper').createWhisperEngine(get),
   };
   const engines = {};
+  const releasing = {};   // id -> promise of a close still in flight
   let announced = false;
 
   function get(id) {
@@ -34,9 +35,13 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     if (id === 'parakeet') {
       engines.parakeet = make.parakeet(p.parakeetDir);
     } else if (id === 'qwen') {
-      engines.qwen = make.qwen({ runtimeDir: p.llamaDir, model: p.qwenModel, mmproj: p.qwenMmproj, logPath, log });
-      // Load the model now rather than on the first segment.
-      Promise.resolve(engines.qwen.start()).catch((err) => log('qwen: start failed —', err.message));
+      const inst = make.qwen({ runtimeDir: p.llamaDir, model: p.qwenModel, mmproj: p.qwenMmproj, logPath, log });
+      engines.qwen = inst;
+      // Load the model now rather than on the first segment, but only once an
+      // older Qwen that is still closing has let go of the port and the GPU.
+      const gate = releasing.qwen;
+      const begin = () => (engines.qwen === inst ? inst.start() : undefined);
+      Promise.resolve(gate ? gate.then(begin) : begin()).catch((err) => log('qwen: start failed —', err.message));
     } else {
       engines.whisper = make.whisper(getSettings);
     }
@@ -52,10 +57,13 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
   }
 
   /** Close and forget one engine (leaving Thai mode frees the llama server). */
-  async function release(id) {
+  function release(id) {
     const e = engines[id];
     delete engines[id];
-    if (e) await Promise.resolve(e.close()).catch(() => {});
+    if (!e) return releasing[id] || undefined;
+    const p = Promise.resolve(e.close()).catch(() => {}).then(() => { if (releasing[id] === p) delete releasing[id]; });
+    releasing[id] = p;
+    return p;
   }
 
   function whisperOnly(failedId) {
@@ -92,7 +100,7 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
       id,
       async transcribe(req) {
         let res;
-        try { res = await primary.transcribe(req); }
+        try { await releasing[id]; res = await primary.transcribe(req); }
         catch (err) { res = { ok: false, error: err.message }; }
         if (res && res.ok) return { ...res, engine: id };
         log(`engine: ${id} failed (${res && res.error}); retrying with whisper`);
