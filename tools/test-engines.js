@@ -135,6 +135,23 @@ test('nextModeState: an invalid mode changes nothing', () => {
     catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
   };
 
+  await mgrTest('whisper engine: the fallback decodes Thai + English mode as Thai, English mode as before', async () => {
+    const whisperMod = require('../src/main/whisper');
+    const transcriberMod = require('../src/main/transcriber');
+    const seen = [];
+    const t0 = transcriberMod.transcribe; const w0 = whisperMod.transcribe;
+    transcriberMod.transcribe = async ({ settings }) => { seen.push(['plain', settings.language]); return { ok: true, text: 'x' }; };
+    whisperMod.transcribe = async ({ settings }) => { seen.push(['words', settings.language]); return { ok: true, text: '[00:00:00.000 --> 00:00:00.500]  hi' }; };
+    try {
+      const run = async (settings, words) => createWhisperEngine(() => settings).transcribe({ wavPath: 'a.wav', durationSeconds: 1, words });
+      await run({ languageMode: 'th-en', language: 'en' });
+      await run({ languageMode: 'th-en', language: 'en' }, true);
+      await run({ languageMode: 'th-en', language: 'ja' });
+      await run({ languageMode: 'th-en' });
+      await run({ languageMode: 'en', language: 'en' });
+      assert.deepEqual(seen, [['plain', 'th'], ['words', 'th'], ['plain', 'ja'], ['plain', 'th'], ['plain', 'en']]);
+    } finally { transcriberMod.transcribe = t0; whisperMod.transcribe = w0; }
+  });
   await mgrTest('manager: English dictation goes to Parakeet and is tagged', async () => {
     const { engines, mgr } = rig({});
     const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });

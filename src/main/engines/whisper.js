@@ -17,7 +17,14 @@ function createWhisperEngine(getSettings) {
     id: 'whisper',
 
     async transcribe({ wavPath, durationSeconds, words = false }) {
-      const settings = getSettings();
+      const base = getSettings() || {};
+      // Thai + English mode: Whisper is the stand-in while the Thai model
+      // downloads or after it fails. Decoding Thai speech as English comes
+      // back as garbage, so the default language becomes Thai (an explicit
+      // user choice other than English is kept).
+      const settings = base.languageMode === 'th-en' && (!base.language || base.language === 'en')
+        ? { ...base, language: 'th' }
+        : base;
       const started = Date.now();
       let res;
       if (words) {
