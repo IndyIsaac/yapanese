@@ -879,9 +879,12 @@ ipcMain.on('meeting:started', (_e, info) => {
   else if (!info.system) notify('Meeting: call audio could not be captured', 'Only your mic is being transcribed.');
 });
 
-ipcMain.on('meeting:segment', (_e, { speaker, offsetMs, sampleRate, pcm }) => {
+ipcMain.on('meeting:segment', (_e, { speaker, offsetMs, sampleRate, pcm, quiet }) => {
   if (!meeting || meeting.finished) return;
-  meeting.session.addSegment({ speaker, offsetMs, sampleRate, pcm: Buffer.from(pcm) });
+  const segment = { speaker, offsetMs, sampleRate, pcm: Buffer.from(pcm) };
+  // Too quiet to transcribe: kept only as levels for the speaker-bleed check.
+  if (quiet) meeting.session.addLevels(segment);
+  else meeting.session.addSegment(segment);
 });
 
 ipcMain.on('meeting:ended', () => finishMeeting());

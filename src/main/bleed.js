@@ -16,10 +16,11 @@
  * call is quiet that is everything they say, and over the call (double-talk)
  * it is the voice standing out above the bleed underneath it.
  *
- * The coupling is measured from the meeting itself (the typical mic/call
- * ratio while the call plays), so it follows the speaker volume, the mic gain
- * and headphones without settings. Until enough of the call has been heard to
- * measure it, nothing is dropped.
+ * The coupling is measured from the meeting itself, near each line, so it
+ * follows the speaker volume, the mic gain and headphones without settings.
+ * That needs the mic's level while it is quiet too: the capture window sends
+ * the levels of segments too quiet to transcribe (session.addLevels). Until
+ * enough of the call has been heard nearby to measure it, nothing is dropped.
  */
 
 const FRAME_MS = 20;
@@ -30,17 +31,30 @@ const LOOP_ON = 1e-5;
 // before it to 20 ms after.
 const LAG_FRAMES = 8;
 const LEAD_FRAMES = 1;
-// The coupling is the median mic/call ratio over 2-second blocks in which the
-// call plays at least half the time and the mic was recorded; five of them
-// (10 s of call) before it is trusted.
+// The coupling comes from 2-second blocks in which the call plays at least
+// half the time. Around each line it is taken from the blocks within 30 s, so
+// a change of speaker volume or headphones plugged in is followed within a
+// few blocks. With fewer than five nearby (10 s of call), the whole meeting's
+// blocks are used; with fewer than five in the whole meeting nothing is judged.
 const BLOCK_FRAMES = 100;
+const WINDOW_FRAMES = 1500;
 const MIN_BLOCKS = 5;
+// A low percentile, not the median: talking over the call only ever raises a
+// block's ratio, so the bleed-only blocks are the low ones, and the person's
+// own voice only becomes "the coupling" if it is in 3 nearby blocks out of 4
+// (talking over the other side more than about half the time).
+const COUPLING_PERCENTILE = 0.25;
 // The mic's resting level (room noise), subtracted before comparing.
 const NOISE_PERCENTILE = 0.2;
-// Measured on this laptop (fixture and LibriSpeech meetings, six runs, ~120 bleed lines):
-// bleed lines sit between 10 dB below and 6.6 dB above the coupling. Someone
-// talking over the call 10 dB louder than the bleed comes out 10–12 dB above.
-const MARGIN_DB = 8;
+// Lines are judged on their loudest 2 seconds: a line without word timings
+// (Qwen) spans a whole segment, and a short reply in it must not be averaged
+// away with the bleed around it.
+const LOUDEST_FRAMES = 100;
+// Measured on this laptop (fixture and LibriSpeech meetings, six runs, ~120
+// bleed lines): bleed lines sit up to 8.6 dB above this coupling (10.1 in one
+// run with gaps in the mic levels). A voice over the call 5 dB louder than the
+// bleed comes out ~12 dB above, 10 dB louder ~13–15 dB above.
+const MARGIN_DB = 11;
 // A line needs this much call audio (100 ms) under it to be bleed at all.
 const MIN_LOOP_FRAMES = 5;
 
@@ -121,31 +135,73 @@ function measure(mic, loop, floor, f0, f1) {
   return { ratio: dB(heard) - dB(call), micFrames, loopFrames };
 }
 
-/** The meeting's mic/call ratio in dB while the call plays, or null when too
- *  little of the call has been heard to say. */
-function coupling(mic, loop, floor = noiseFloor(mic)) {
-  const ratios = [];
+/** The mic/call ratio of every 2-second block in which the call plays at
+ *  least half the time and the mic level is known: [{ at (frame), ratio }]. */
+function blocks(mic, loop, floor) {
+  const out = [];
   for (let f = 0; f < mic.length; f += BLOCK_FRAMES) {
     const m = measure(mic, loop, floor, f, f + BLOCK_FRAMES);
-    if (m.micFrames >= BLOCK_FRAMES / 2 && m.loopFrames >= BLOCK_FRAMES / 2) ratios.push(m.ratio);
+    if (m.micFrames >= BLOCK_FRAMES / 2 && m.loopFrames >= BLOCK_FRAMES / 2) out.push({ at: f + BLOCK_FRAMES / 2, ratio: m.ratio });
   }
-  if (ratios.length < MIN_BLOCKS) return null;
-  ratios.sort((a, b) => a - b);
-  return ratios[Math.floor(ratios.length / 2)];
+  return out;
+}
+
+/** The coupling around frame `at`: a low percentile of the nearby blocks'
+ *  ratios. With too little call nearby, the whole meeting's blocks are used. */
+function localCoupling(all, at) {
+  let near = all.filter((b) => Math.abs(b.at - at) <= WINDOW_FRAMES);
+  if (near.length < MIN_BLOCKS) near = all;
+  const r = near.map((b) => b.ratio).sort((a, b) => a - b);
+  return r[Math.floor((r.length - 1) * COUPLING_PERCENTILE)];
+}
+
+/** The meeting-wide coupling (for logs and tests), or null. */
+function coupling(mic, loop, floor = noiseFloor(mic)) {
+  const all = blocks(mic, loop, floor);
+  if (all.length < MIN_BLOCKS) return null;
+  const r = all.map((b) => b.ratio).sort((a, b) => a - b);
+  return r[Math.floor((r.length - 1) * COUPLING_PERCENTILE)];
+}
+
+/** The loudest LOUDEST_FRAMES-long stretch of [f0, f1) on the mic. A line
+ *  without word timings spans a whole segment; a short reply inside it must
+ *  not be averaged away with the bleed around it. */
+function loudestStretch(mic, floor, f0, f1) {
+  if (f1 - f0 <= LOUDEST_FRAMES) return [f0, f1];
+  const heard = (f) => { const m = mic.power(f); return m > floor ? m - floor : 0; };
+  let sum = 0;
+  for (let f = f0; f < f0 + LOUDEST_FRAMES; f++) sum += heard(f);
+  let best = sum;
+  let from = f0;
+  for (let f = f0 + LOUDEST_FRAMES; f < f1; f++) {
+    sum += heard(f) - heard(f - LOUDEST_FRAMES);
+    if (sum > best) { best = sum; from = f - LOUDEST_FRAMES + 1; }
+  }
+  return [from, from + LOUDEST_FRAMES];
+}
+
+/** For each line: { bleed, ratio, coupling } — bleed is true only for a Me
+ *  line the call alone would explain. */
+function judge(lines, mic, loop) {
+  const keep = { bleed: false, ratio: null, coupling: null };
+  if (!mic || !loop || !mic.length || !loop.length) return lines.map(() => keep);
+  const floor = noiseFloor(mic);
+  const all = blocks(mic, loop, floor);
+  if (all.length < MIN_BLOCKS) return lines.map(() => keep);
+  return lines.map((l) => {
+    if (l.speaker !== 'Me') return keep;
+    const [f0, f1] = loudestStretch(mic, floor, Math.floor(l.startMs / FRAME_MS), Math.ceil(l.endMs / FRAME_MS));
+    const c = localCoupling(all, (f0 + f1) / 2);
+    const m = measure(mic, loop, floor, f0, f1);
+    if (m.loopFrames < MIN_LOOP_FRAMES) return { bleed: false, ratio: m.ratio, coupling: c };
+    return { bleed: m.ratio < c + MARGIN_DB, ratio: m.ratio, coupling: c };
+  });
 }
 
 /** Lines without the Me lines that are only the call heard through the speakers. */
 function dropBleed(lines, mic, loop) {
-  if (!mic || !loop || !mic.length || !loop.length) return lines;
-  const floor = noiseFloor(mic);
-  const c = coupling(mic, loop, floor);
-  if (c == null) return lines;
-  return lines.filter((l) => {
-    if (l.speaker !== 'Me') return true;
-    const m = measure(mic, loop, floor, Math.floor(l.startMs / FRAME_MS), Math.ceil(l.endMs / FRAME_MS));
-    if (m.loopFrames < MIN_LOOP_FRAMES) return true;
-    return m.ratio >= c + MARGIN_DB;
-  });
+  const verdicts = judge(lines, mic, loop);
+  return lines.filter((_, i) => !verdicts[i].bleed);
 }
 
-module.exports = { createLevels, dropBleed, coupling, noiseFloor, MARGIN_DB };
+module.exports = { createLevels, dropBleed, judge, coupling, noiseFloor, MARGIN_DB };

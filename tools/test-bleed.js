@@ -171,5 +171,118 @@ test('without any call audio every line is kept', () => {
   assert.deepEqual(kept(dropBleed(lines, levelsOf(mic), createLevels())), ['Me@3000']);
 });
 
+// ------------------------------------------------------- longer meetings
+// Two minutes of call. The capture window hands over every stretch of both
+// streams — audio worth transcribing, or only its levels when it is too quiet
+// (peak under 0.01) — so the levels cover quiet mic time too.
+
+const LONG = 120;
+const PEAK_GATE = 0.01;
+
+function longCall() {
+  const loop = new Float32Array(LONG * SR);
+  mixInto(loop, speech(LONG, 7, 0.08), 0);
+  return loop;
+}
+
+/** Mic: room noise plus the call at gainAt(seconds) (0 = headphones). */
+function longMic(loop, gainAt) {
+  const mic = noise(LONG, 99, 0.0004);
+  for (let i = DELAY; i < mic.length; i++) mic[i] += loop[i - DELAY] * gainAt((i - DELAY) / SR);
+  return mic;
+}
+
+/** The renderer's split: which 4 s segments are sent for transcription. */
+function sentSegments(samples) {
+  const sent = [];
+  for (let s = 0; s < samples.length; s += 4 * SR) {
+    let peak = 0;
+    for (const v of samples.subarray(s, s + 4 * SR)) peak = Math.max(peak, Math.abs(v));
+    if (peak >= PEAK_GATE) sent.push(s / SR);
+  }
+  return sent;
+}
+
+const INTERJECTIONS = [10, 30, 50, 70, 90, 110];
+function interject(mic, rms, at = INTERJECTIONS) {
+  return at.map((t, k) => { mixInto(mic, speech(3, 20 + k, rms), t + 0.5); return me((t + 0.5) * 1000, (t + 3.5) * 1000, 'mine'); });
+}
+
+for (const [name, gain, sentExpected] of [
+  ['headphones', 0, 'only my interjections'],
+  ['speakers too quiet for the bleed to pass the peak gate', 0.003, 'only my interjections'],
+  ['bleed at -36 dB', 0.015, 'everything'],
+  ['bleed at -28 dB', 0.04, 'everything'],
+]) {
+  test(`my voice over the call is kept: ${name} (${sentExpected} sent)`, () => {
+    const loop = longCall();
+    const mic = longMic(loop, () => gain);
+    const mine = interject(mic, 0.02);   // -34 dBFS, an ordinary voice
+    if (gain <= 0.003) {
+      // The gate really does hold back the quiet stretches here: the coupling
+      // has to come from levels, not from audio that was transcribed.
+      assert.ok(sentSegments(mic).length <= INTERJECTIONS.length * 2, 'quiet mic stretches are not transcribed');
+    }
+    const bled = gain >= 0.015 ? [me(20500, 23500), me(60500, 63500), me(100500, 103500)] : [];
+    const out = dropBleed([...mine, ...bled], levelsOf(mic), levelsOf(loop));
+    assert.deepEqual(kept(out), kept(mine));
+  });
+}
+
+test('talking over the call a third of the time does not turn my voice into "the coupling"', () => {
+  const loop = longCall();
+  const mic = longMic(loop, () => 0.015);
+  const at = [];
+  for (let t = 3; t < LONG - 9; t += 9) at.push(t);   // 3 s of every 9, for the whole call
+  const mine = interject(mic, 0.02, at);
+  const bled = [me(7500, 10500), me(34500, 37500), me(61500, 64500), me(88500, 91500), me(106500, 109500)];
+  const out = dropBleed([...mine, ...bled], levelsOf(mic), levelsOf(loop));
+  assert.deepEqual(kept(out), kept(mine));
+});
+
+test('speaker volume turned up mid-meeting: bleed after the change is still dropped', () => {
+  const loop = longCall();
+  const mic = longMic(loop, (t) => (t < 60 ? 0.008 : 0.06));   // +17 dB at one minute
+  const bled = [me(20500, 23500), me(40500, 43500), me(80500, 83500), me(100500, 103500), me(110500, 113500)];
+  assert.deepEqual(kept(dropBleed(bled, levelsOf(mic), levelsOf(loop))), []);
+});
+
+test('speaker volume turned down mid-meeting: my quieter voice after the change is kept', () => {
+  const loop = longCall();
+  const mic = longMic(loop, (t) => (t < 60 ? 0.06 : 0.006));   // -20 dB at one minute
+  const mine = interject(mic, 0.006, [80, 95, 110]);   // well above the new bleed, below the old
+  const bled = [me(20500, 23500), me(40500, 43500), me(100500, 103500)];
+  assert.deepEqual(kept(dropBleed([...mine, ...bled], levelsOf(mic), levelsOf(loop))), kept(mine));
+});
+
+test('headphones plugged in halfway: bleed before is dropped, my voice after is kept', () => {
+  const loop = longCall();
+  const mic = longMic(loop, (t) => (t < 60 ? 0.04 : 0));
+  const mine = interject(mic, 0.004, [75, 90, 105]);   // quiet, but nothing else on the mic
+  const bled = [me(20500, 23500), me(40500, 43500)];
+  assert.deepEqual(kept(dropBleed([...mine, ...bled], levelsOf(mic), levelsOf(loop))), kept(mine));
+});
+
+test('with too little call nearby, a line is judged by the coupling of the whole meeting', () => {
+  const loop = new Float32Array(LONG * SR);
+  mixInto(loop, speech(6, 7, 0.08), 0);      // a few seconds of call at the start...
+  mixInto(loop, speech(60, 8, 0.08), 60);    // ...then nothing until the second minute
+  const mic = longMic(loop, () => 0.015);
+  const bled = [me(1000, 5000, 'bleed with only 6 s of call nearby'), me(80500, 83500)];
+  assert.deepEqual(kept(dropBleed(bled, levelsOf(mic), levelsOf(loop))), []);
+});
+
+test('a line without word timings is judged on its loudest stretch', () => {
+  const loop = callAudio();
+  const mic = micAudio(loop);
+  // Qwen gives one line for a whole 10 s segment: 2 s of my voice (15 dB
+  // above the bleed, as in the double-talk test) and 8 s of bleed around it.
+  // Averaged over the 10 s it would be only ~8 dB above.
+  mixInto(mic, speech(2, 26, 0.08 * BLEED_GAIN * 5.6), 14);
+  const mine = { ...me(10000, 20000, 'one line for the whole segment'), untimed: true };
+  const bledOnly = { ...me(20000, 30000, 'bleed for a whole segment'), untimed: true };
+  assert.deepEqual(kept(dropBleed([mine, bledOnly], levelsOf(mic), levelsOf(loop))), ['Me@10000']);
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

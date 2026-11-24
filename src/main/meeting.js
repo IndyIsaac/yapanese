@@ -210,6 +210,7 @@ function createSession({
   let segments = 0;
   let failures = 0;
   let seq = 0;
+  let quietSegments = 0;
 
   /** The transcript as people see it: echoes dropped, short lines given the
    *  voice around them, every line labelled. Voiceprints are left out. */
@@ -290,6 +291,13 @@ function createSession({
       return view();
     },
 
+    /** A stretch too quiet to transcribe: only its loudness is kept, so the
+     *  quiet mic is part of the picture (with headphones it is most of it). */
+    addLevels({ speaker, offsetMs, pcm, sampleRate }) {
+      levels[speaker]?.add({ offsetMs, pcm, sampleRate });
+      quietSegments++;
+    },
+
     addSegment({ speaker, offsetMs, pcm, sampleRate }) {
       const wavPath = path.join(tempDir, `seg-${startedAt.getTime()}-${++seq}-${speaker}.wav`);
       const durationSeconds = pcm.length / 2 / sampleRate;
@@ -341,7 +349,9 @@ function createSession({
     async finish() {
       await queue;
       const bled = lines.length - bleed.dropBleed(lines, levels.Me, levels.Them).length;
-      if (bled) log('meeting: dropped', bled, 'Me lines as speaker bleed');
+      const c = bleed.coupling(levels.Me, levels.Them);
+      log(`meeting: speaker bleed — dropped ${bled} Me lines; coupling ${c == null ? 'n/a' : `${c.toFixed(1)} dB`};`,
+        `${quietSegments} quiet segments kept as levels`);
       regroupVoices();
       write();
       return { filePath, text: text(), lineCount: lines.length, segments, failures };

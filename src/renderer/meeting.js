@@ -48,7 +48,7 @@ function flush(track) {
   track.segSamples = 0;
   track.segStart = track.total;
   track.peak = 0;
-  if (!segSamples || peak < SILENT_SEGMENT_PEAK) return;
+  if (!segSamples) return;
 
   const pcm = new Int16Array(segSamples);
   let o = 0;
@@ -58,11 +58,14 @@ function flush(track) {
       pcm[o++] = v < 0 ? v * 0x8000 : v * 0x7fff;
     }
   }
+  // A quiet segment is not transcribed, but main still gets it: how loud the
+  // mic is while the call plays is what tells speaker bleed from a voice.
   api.meetingSegment({
     speaker,
     offsetMs: Math.round((segStart / SAMPLE_RATE) * 1000),
     sampleRate: SAMPLE_RATE,
     pcm: pcm.buffer,
+    quiet: peak < SILENT_SEGMENT_PEAK,
   });
 }
 

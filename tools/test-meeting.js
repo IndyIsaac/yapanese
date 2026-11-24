@@ -303,6 +303,48 @@ await testAsync('session drops Me lines that are the call heard through the spea
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+await testAsync('with headphones, my voice over the call is kept: quiet mic stretches still deliver their levels', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-headphones-'));
+  let seed = 3;
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32 - 0.5; };
+  const SR = 16000;
+  const SECONDS = 40;
+  const call = new Float32Array(SECONDS * SR);
+  for (let i = 0; i < call.length; i++) call[i] = rand() * 0.28 * Math.max(0, Math.sin(2 * Math.PI * 4 * i / SR)) ** 2;
+  // Headphones: the mic hears only the room, and me from time to time.
+  const mic = new Float32Array(SECONDS * SR);
+  for (let i = 0; i < mic.length; i++) mic[i] = rand() * 0.0014;
+  for (const t of [4, 12, 20, 28]) for (let i = t * SR; i < (t + 3) * SR; i++) mic[i] += rand() * 0.07 * Math.max(0, Math.sin(2 * Math.PI * 3 * i / SR + 1)) ** 2;
+  const pcm = (a) => { const b = Buffer.alloc(a.length * 2); a.forEach((v, i) => b.writeInt16LE(Math.round(v * 32767), i * 2)); return b; };
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 25, 10, 0),
+    transcribeSegment: async ({ wavPath }) => {
+      const who = /-Me\.wav$/.test(wavPath) ? 'mine' : 'theirs';
+      return { ok: true, words: [{ startMs: 200, endMs: 1800, text: `${who} first.` }, { startMs: 2200, endMs: 3800, text: `${who} second.` }] };
+    },
+  });
+  // What the capture window does: a segment too quiet to transcribe (peak
+  // under 0.01) still sends its levels.
+  let quiet = 0;
+  for (let s = 0; s < SECONDS; s += 4) {
+    for (const [speaker, a] of [['Them', call], ['Me', mic]]) {
+      const part = a.subarray(s * SR, (s + 4) * SR);
+      const peak = part.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      const seg = { speaker, offsetMs: s * 1000, pcm: pcm(part), sampleRate: SR };
+      if (peak < 0.01) { quiet++; session.addLevels(seg); } else session.addSegment(seg);
+    }
+  }
+  assert.ok(quiet >= 5, 'most of the mic was too quiet to send');
+  await session.finish();
+  const mine = session.lines().filter((l) => l.speaker === 'Me').map((l) => l.startMs);
+  assert.deepEqual(mine, [4200, 6200, 12200, 14200, 20200, 22200, 28200, 30200]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
 })();
