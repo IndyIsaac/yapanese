@@ -91,7 +91,8 @@ $bmp.Clone((New-Object System.Drawing.Rectangle ($b.Width - 520), 0, 520, 420), 
   console.log(text);
 
   // Each transcript turn: [h:mm:ss] Label: words
-  const turns = [...text.matchAll(/^\[[\d:]+\] ([^:]+): (.*)$/gm)].map((m) => ({ label: m[1], words: new Set(words(m[2])) }));
+  // The section of lines dropped as echo (listed at the end) is not part of the transcript proper.
+  const turns = [...text.split('Removed as speaker echo')[0].matchAll(/^\[[\d:]+\] ([^:]+): (.*)$/gm)].map((m) => ({ label: m[1], words: new Set(words(m[2])) }));
   const meLines = turns.filter((t) => t.label === 'Me');
   // Put each scripted line under the turn that holds most of its words,
   // searching forward only: the script and the transcript run in the same
