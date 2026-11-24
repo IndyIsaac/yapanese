@@ -590,6 +590,19 @@ function ensureVoices() {
     .catch((err) => log('speakers: download failed —', err.message))
     .finally(() => { voiceDownload = null; });
 }
+
+// Parakeet is the preferred English engine but never a requirement: Whisper
+// serves until it arrives. Fetched quietly at launch, never prompting and never
+// blocking, and never twice at once.
+let parakeetDownload = null;
+function ensureParakeet() {
+  if (parakeetDownload || setup.installed().parakeet) return;
+  log('parakeet: downloading the English model in the background');
+  parakeetDownload = setup.install({ extras: ['parakeet'] }, { onLog: log })
+    .then((res) => log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done'))
+    .catch((err) => log('parakeet: download failed —', err.message))
+    .finally(() => { parakeetDownload = null; });
+}
 let meetingPanel = null;
 let panelExpandedHeight = 320;
 
@@ -1444,6 +1457,7 @@ if (!app.requestSingleInstanceLock()) {
     // their focus mid-sentence.
     const quietRelaunch = updater.consumeQuietRelaunch();
     if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
+    if (state0.ready) ensureParakeet();
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
 
