@@ -45,7 +45,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const text = fs.readFileSync(file, 'utf8');
   console.log(text);
   // Speaker bleed: the mic hears the speakers. Those lines must not come back as "Me".
-  const echoed = /\] Me: .*(budget|marketing)/i.test(text);
+  // Lines dropped as echo are listed after a marked heading at the end: not part of the transcript proper.
+  const body = text.split('Removed as speaker echo')[0];
+  const echoed = /\] Me: .*(budget|marketing)/i.test(body);
   if (echoed) console.log('FAIL: the call audio was echoed back as Me');
   const ok = /budget/i.test(text) && /thursday/i.test(text) && !echoed;
   console.log(ok ? 'PASS' : 'FAIL: expected words missing');
