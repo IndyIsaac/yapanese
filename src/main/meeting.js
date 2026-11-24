@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isNonSpeech } = require('./transcriber');
 const voices = require('./speakers');
+const bleed = require('./bleed');
 
 const STAMP = /^\s*\[(\d+):(\d\d):(\d\d)[.,](\d{3})\s*-->\s*(\d+):(\d\d):(\d\d)[.,](\d{3})\]\s*(.*)$/;
 
@@ -201,6 +202,8 @@ function createSession({
   const filePath = path.join(outDir, meetingFileName(startedAt));
 
   const lines = [];
+  // Loudness of each side, for telling speaker bleed from the person's voice.
+  const levels = { Me: bleed.createLevels(), Them: bleed.createLevels() };
   const tracker = voices.createVoiceTracker();
   const names = {};
   let queue = Promise.resolve();
@@ -211,7 +214,8 @@ function createSession({
   /** The transcript as people see it: echoes dropped, short lines given the
    *  voice around them, every line labelled. Voiceprints are left out. */
   const view = () => {
-    const shown = mergeLines(dropEchoes(voices.fillShortLines(lines)));
+    const heardOnly = bleed.dropBleed(lines, levels.Me, levels.Them);
+    const shown = mergeLines(dropEchoes(voices.fillShortLines(heardOnly)));
     const heard = new Set(shown.filter((l) => l.speaker === 'Them' && l.voice != null).map((l) => l.voice)).size;
     return shown.map((l) => ({
       startMs: l.startMs,
@@ -289,6 +293,9 @@ function createSession({
     addSegment({ speaker, offsetMs, pcm, sampleRate }) {
       const wavPath = path.join(tempDir, `seg-${startedAt.getTime()}-${++seq}-${speaker}.wav`);
       const durationSeconds = pcm.length / 2 / sampleRate;
+      // On arrival, not after transcribing: a Me line is judged against all
+      // the call audio received so far, whatever is still in the queue.
+      levels[speaker]?.add({ offsetMs, pcm, sampleRate });
       queue = queue.then(async () => {
         try {
           fs.writeFileSync(wavPath, wavBuffer(pcm, sampleRate));
@@ -333,6 +340,8 @@ function createSession({
 
     async finish() {
       await queue;
+      const bled = lines.length - bleed.dropBleed(lines, levels.Me, levels.Them).length;
+      if (bled) log('meeting: dropped', bled, 'Me lines as speaker bleed');
       regroupVoices();
       write();
       return { filePath, text: text(), lineCount: lines.length, segments, failures };

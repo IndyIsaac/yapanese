@@ -1,0 +1,151 @@
+'use strict';
+
+/**
+ * Speaker bleed. Without headphones the laptop's microphone hears the call
+ * coming out of its own speakers, and those words come back a second time as
+ * "Me". Echo cancellation cannot help: the call is played by another app, so
+ * Chromium has nothing to cancel against. The text filter (dropEchoes) only
+ * catches the copies that come out word for word, and an engine like Parakeet
+ * turns faint bleed into fluent, different words.
+ *
+ * So this looks at the sound instead. Both streams run on one clock, and the
+ * loudness of each is kept in 20 ms frames. Bleed is the call, quieter by a
+ * fixed amount (the coupling: how loud the speakers are at the mic), so a Me
+ * line whose loudness is what the call alone would put on the mic is bleed.
+ * The person's own voice adds loudness the call cannot explain — while the
+ * call is quiet that is everything they say, and over the call (double-talk)
+ * it is the voice standing out above the bleed underneath it.
+ *
+ * The coupling is measured from the meeting itself (the typical mic/call
+ * ratio while the call plays), so it follows the speaker volume, the mic gain
+ * and headphones without settings. Until enough of the call has been heard to
+ * measure it, nothing is dropped.
+ */
+
+const FRAME_MS = 20;
+// A frame of call audio this loud (-50 dBFS) means the call is playing.
+const LOOP_ON = 1e-5;
+// Sound takes a moment to get from the speakers to the mic and rings on in the
+// room: each mic frame is compared with the loudest call frame from 160 ms
+// before it to 20 ms after.
+const LAG_FRAMES = 8;
+const LEAD_FRAMES = 1;
+// The coupling is the median mic/call ratio over 2-second blocks in which the
+// call plays at least half the time and the mic was recorded; five of them
+// (10 s of call) before it is trusted.
+const BLOCK_FRAMES = 100;
+const MIN_BLOCKS = 5;
+// The mic's resting level (room noise), subtracted before comparing.
+const NOISE_PERCENTILE = 0.2;
+// Measured on this laptop (fixture and LibriSpeech meetings, six runs, ~120 bleed lines):
+// bleed lines sit between 10 dB below and 6.6 dB above the coupling. Someone
+// talking over the call 10 dB louder than the bleed comes out 10–12 dB above.
+const MARGIN_DB = 8;
+// A line needs this much call audio (100 ms) under it to be bleed at all.
+const MIN_LOOP_FRAMES = 5;
+
+const dB = (p) => 10 * Math.log10(p + 1e-15);
+
+/** Loudness of one stream, frame by frame on the meeting's clock. */
+function createLevels() {
+  let sum = new Float64Array(0);
+  let count = new Uint32Array(0);
+  let length = 0;
+
+  function grow(n) {
+    if (n <= sum.length) return;
+    const size = Math.max(n, sum.length * 2, 3000);
+    const s = new Float64Array(size); s.set(sum); sum = s;
+    const c = new Uint32Array(size); c.set(count); count = c;
+  }
+
+  return {
+    /** A segment of 16-bit mono PCM starting offsetMs into the meeting. */
+    add({ offsetMs, pcm, sampleRate }) {
+      const perFrame = (sampleRate * FRAME_MS) / 1000;
+      const start = Math.round((offsetMs * sampleRate) / 1000);
+      const n = Math.floor(pcm.length / 2);
+      if (!n) return;
+      const last = Math.floor((start + n - 1) / perFrame);
+      grow(last + 1);
+      for (let i = 0; i < n; i++) {
+        const v = pcm.readInt16LE(i * 2) / 32768;
+        const f = Math.floor((start + i) / perFrame);
+        sum[f] += v * v;
+        count[f]++;
+      }
+      length = Math.max(length, last + 1);
+    },
+    get length() { return length; },
+    /** Mean power of a frame, or -1 when no audio arrived for it. */
+    power(f) { return f >= 0 && f < length && count[f] ? sum[f] / count[f] : -1; },
+  };
+}
+
+/** The mic's resting level: a low percentile of its frames, in 0.5 dB steps. */
+function noiseFloor(mic) {
+  const bins = new Uint32Array(300);    // -150 dB .. 0 dB
+  let n = 0;
+  for (let f = 0; f < mic.length; f++) {
+    const p = mic.power(f);
+    if (p < 0) continue;
+    bins[Math.max(0, Math.min(299, Math.floor((dB(p) + 150) * 2)))]++;
+    n++;
+  }
+  if (!n) return 0;
+  let seen = 0;
+  for (let b = 0; b < 300; b++) {
+    seen += bins[b];
+    if (seen > n * NOISE_PERCENTILE) return 10 ** ((b / 2 - 150) / 10);
+  }
+  return 0;
+}
+
+/** Mic loudness above its noise and the call loudness that could explain it,
+ *  summed over the frames [f0, f1) that have mic audio. */
+function measure(mic, loop, floor, f0, f1) {
+  let heard = 0;
+  let call = 0;
+  let micFrames = 0;
+  let loopFrames = 0;
+  for (let f = f0; f < f1; f++) {
+    const m = mic.power(f);
+    if (m < 0) continue;
+    let p = 0;
+    for (let k = f - LAG_FRAMES; k <= f + LEAD_FRAMES; k++) p = Math.max(p, loop.power(k));
+    micFrames++;
+    if (p >= LOOP_ON) loopFrames++;
+    if (m > floor) heard += m - floor;
+    call += p;
+  }
+  return { ratio: dB(heard) - dB(call), micFrames, loopFrames };
+}
+
+/** The meeting's mic/call ratio in dB while the call plays, or null when too
+ *  little of the call has been heard to say. */
+function coupling(mic, loop, floor = noiseFloor(mic)) {
+  const ratios = [];
+  for (let f = 0; f < mic.length; f += BLOCK_FRAMES) {
+    const m = measure(mic, loop, floor, f, f + BLOCK_FRAMES);
+    if (m.micFrames >= BLOCK_FRAMES / 2 && m.loopFrames >= BLOCK_FRAMES / 2) ratios.push(m.ratio);
+  }
+  if (ratios.length < MIN_BLOCKS) return null;
+  ratios.sort((a, b) => a - b);
+  return ratios[Math.floor(ratios.length / 2)];
+}
+
+/** Lines without the Me lines that are only the call heard through the speakers. */
+function dropBleed(lines, mic, loop) {
+  if (!mic || !loop || !mic.length || !loop.length) return lines;
+  const floor = noiseFloor(mic);
+  const c = coupling(mic, loop, floor);
+  if (c == null) return lines;
+  return lines.filter((l) => {
+    if (l.speaker !== 'Me') return true;
+    const m = measure(mic, loop, floor, Math.floor(l.startMs / FRAME_MS), Math.ceil(l.endMs / FRAME_MS));
+    if (m.loopFrames < MIN_LOOP_FRAMES) return true;
+    return m.ratio >= c + MARGIN_DB;
+  });
+}
+
+module.exports = { createLevels, dropBleed, coupling, noiseFloor, MARGIN_DB };

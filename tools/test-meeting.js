@@ -266,6 +266,43 @@ await testAsync('plain text without timings becomes one voiceprinted line spanni
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+await testAsync('session drops Me lines that are the call heard through the speakers, keeps my own voice', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-bleed-'));
+  // Speech-like: noise shaped by a syllable-rate envelope. The mic hears the
+  // call 36 dB down and 40 ms late, over a little room noise.
+  let seed = 1;
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32 - 0.5; };
+  const SR = 16000;
+  const call = new Float32Array(16 * SR);
+  for (let i = 0; i < call.length; i++) call[i] = rand() * 0.28 * Math.max(0, Math.sin(2 * Math.PI * 4 * i / SR)) ** 2;
+  const mic = new Float32Array(16 * SR);
+  for (let i = 0; i < mic.length; i++) mic[i] = rand() * 0.0014 + (i >= 640 ? call[i - 640] * 0.015 : 0);
+  // My own voice over the call from 12 s, well above the bleed.
+  for (let i = 12 * SR; i < 15 * SR; i++) mic[i] += rand() * 0.03 * Math.max(0, Math.sin(2 * Math.PI * 3 * i / SR + 1)) ** 2;
+  const pcm = (a) => { const b = Buffer.alloc(a.length * 2); a.forEach((v, i) => b.writeInt16LE(Math.round(v * 32767), i * 2)); return b; };
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 25, 9, 0),
+    transcribeSegment: async ({ wavPath }) => {
+      const who = /-Me\.wav$/.test(wavPath) ? 'mine' : 'theirs';
+      return { ok: true, words: [{ startMs: 200, endMs: 1800, text: `${who} first.` }, { startMs: 2200, endMs: 3800, text: `${who} second.` }] };
+    },
+  });
+  for (let s = 0; s < 16; s += 4) {
+    session.addSegment({ speaker: 'Them', offsetMs: s * 1000, pcm: pcm(call.subarray(s * SR, (s + 4) * SR)), sampleRate: SR });
+    session.addSegment({ speaker: 'Me', offsetMs: s * 1000, pcm: pcm(mic.subarray(s * SR, (s + 4) * SR)), sampleRate: SR });
+  }
+  const res = await session.finish();
+  const mine = session.lines().filter((l) => l.speaker === 'Me').map((l) => l.startMs);
+  assert.deepEqual(mine, [12200, 14200], 'only the lines where I spoke are left');
+  assert.equal(session.lines().filter((l) => l.speaker === 'Them').length, 8);
+  assert.deepEqual([...res.text.matchAll(/\[(\S+)\] Me: /g)].map((m) => m[1]), ['0:00:12', '0:00:14']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
 })();
