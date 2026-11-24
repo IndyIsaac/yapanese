@@ -86,6 +86,36 @@ test('chunk: qwenMaxTokens scales with duration and has a floor', () => {
   assert.ok(chunk.qwenMaxTokens(30) >= 30 * 12);
   assert.ok(chunk.qwenMaxTokens(60) > chunk.qwenMaxTokens(10));
 });
+// --- notices that must reach the user, and the llama log ---
+const { deliverNotice } = require('../src/main/engines/notice');
+test('notice: a visible window gets a toast', () => {
+  const got = [];
+  const ok = deliverNotice({ windowVisible: true, toast: (k, m) => got.push(['toast', k, m]), osNotify: (m) => got.push(['os', m]), osSupported: true }, 'warn', 'hi');
+  assert.equal(ok, true);
+  assert.deepEqual(got, [['toast', 'warn', 'hi']]);
+});
+test('notice: a hidden window means an OS notification instead', () => {
+  const got = [];
+  const ok = deliverNotice({ windowVisible: false, toast: (k, m) => got.push(['toast', k, m]), osNotify: (m) => got.push(['os', m]), osSupported: true }, 'error', 'hi');
+  assert.equal(ok, true);
+  assert.deepEqual(got, [['os', 'hi']]);
+});
+test('notice: nowhere to show it reports not delivered', () => {
+  assert.equal(deliverNotice({ windowVisible: false, toast: () => {}, osNotify: () => {}, osSupported: false }, 'warn', 'hi'), false);
+  assert.equal(deliverNotice({ windowVisible: false, toast: () => {}, osNotify: () => { throw new Error('x'); }, osSupported: true }, 'warn', 'hi'), false);
+});
+test('rotateLog: moves a log to .old, replacing an older .old; a missing log is fine', () => {
+  const os = require('node:os');
+  const { rotateLog } = require('../src/main/engines/qwen');
+  const f = path.join(os.tmpdir(), `yap-rot-${process.pid}.log`);
+  fs.writeFileSync(f + '.old', 'ancient'); fs.writeFileSync(f, 'recent');
+  rotateLog(f);
+  assert.equal(fs.existsSync(f), false);
+  assert.equal(fs.readFileSync(f + '.old', 'utf8'), 'recent');
+  rotateLog(f);
+  assert.equal(fs.readFileSync(f + '.old', 'utf8'), 'recent');
+  fs.unlinkSync(f + '.old');
+});
 test('tokensToWords merges pieces at word starts', () => {
   assert.deepEqual(tokensToWords(['▁Hel', 'lo', '▁there', '.'], [0, 0.2, 0.5, 0.9]), [
     { startMs: 0, endMs: 500, text: 'Hello' },
@@ -334,8 +364,10 @@ test('nextModeState: an invalid mode changes nothing', () => {
       downloadTotal: () => total,
       startQwen: () => s.calls.push('start'),
       stopQwen: () => s.calls.push('stop'),
-      runInstall: (opts, onProgress) => new Promise((resolve, reject) => {
-        s.installs.push({ opts, onProgress, resolve, reject });
+      runInstall: (opts, onProgress, signal) => new Promise((resolve, reject) => {
+        s.installs.push({ opts, onProgress, resolve, reject, signal });
+        // Like the real installer: an abort ends the run as 'cancelled'.
+        signal?.addEventListener('abort', () => { if (s.autoCancel !== false) resolve({ ok: false, error: 'cancelled' }); }, { once: true });
       }),
       notify: (kind, message) => s.toasts.push([kind, message]),
       log: () => {},
@@ -386,17 +418,50 @@ test('nextModeState: an invalid mode changes nothing', () => {
     await tick();
     assert.equal(ctl.state().error, 'disk full');
   });
-  await mgrTest('language: switching to English mid-download lets it finish but does not start Qwen', async () => {
+  await mgrTest('language: switching to English mid-download aborts it, quietly, and keeps no error', async () => {
     const { s, ctl } = langRig();
     ctl.set('th-en');
+    assert.equal(s.installs[0].signal.aborted, false);
     ctl.set('en');
     assert.equal(ctl.state().mode, 'en');
     assert.deepEqual(s.saved, ['th-en', 'en']);
-    assert.ok(ctl.state().downloading, 'still downloading');
+    assert.equal(s.installs[0].signal.aborted, true, 'abort signalled');
+    await tick();
+    assert.equal(ctl.state().downloading, null);
+    assert.equal(ctl.state().error, null);
+    assert.equal(s.toasts.length, 1, 'only the "downloading" notice, no error toast');
+    assert.ok(!s.calls.includes('start'));
+  });
+  await mgrTest('language: returning to English warms the English engine; Thai does not', async () => {
+    const s = { warmed: 0, mode: 'en' };
+    const ctl = createLanguageController({
+      getMode: () => s.mode, saveMode: (m) => { s.mode = m; },
+      installed: () => ({ qwen: true }), warmEnglish: () => { s.warmed++; },
+    });
+    ctl.set('th-en'); assert.equal(s.warmed, 0);
+    ctl.set('en'); assert.equal(s.warmed, 1);
+    ctl.set('en'); assert.equal(s.warmed, 1, 'no change, no warm');
+  });
+  await mgrTest('language: Thai again right after an abort starts a fresh download once the old one has stopped', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th-en');
+    ctl.set('en');
+    ctl.set('th-en');
+    assert.equal(s.installs.length, 1, 'not before the aborted one ends');
+    await tick();
+    assert.equal(s.installs.length, 2);
+    assert.equal(s.installs[1].signal.aborted, false);
+    assert.ok(ctl.state().downloading);
+  });
+  await mgrTest('language: a download that finished anyway before the abort took effect is kept', async () => {
+    const { s, ctl } = langRig();
+    s.autoCancel = false;
+    ctl.set('th-en');
+    ctl.set('en');
     s.qwen = true; s.installs[0].resolve({ ok: true });
     await tick();
-    assert.ok(!s.calls.includes('start'));
     assert.equal(ctl.state().installed, true);
+    assert.ok(!s.calls.includes('start'));
   });
   await mgrTest('language: Thai on twice during a download does not start a second one', async () => {
     const { s, ctl } = langRig();
@@ -433,6 +498,7 @@ test('nextModeState: an invalid mode changes nothing', () => {
     assert.equal(r.s.toasts.length, 1, 'only the downloading toast');
     assert.equal(r.ctl.state().error, 'cancelled');
     r = langRig();
+    r.s.autoCancel = false;
     r.ctl.set('th-en'); r.ctl.set('en');
     r.s.installs[0].resolve({ ok: false, error: 'network down' });
     await tick();

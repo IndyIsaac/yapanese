@@ -50,6 +50,11 @@ function httpJson({ port, method, urlPath, body, timeoutMs }) {
   });
 }
 
+/** Start a fresh log: the previous one becomes <log>.old (and replaces an older .old). */
+function rotateLog(logPath) {
+  try { fs.renameSync(logPath, `${logPath}.old`); } catch { /* none yet, or in use: carry on appending */ }
+}
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -253,4 +258,4 @@ function createQwenEngine({
   return { id: 'qwen', transcribe, close, start, running, pid: () => (srv ? srv.child.pid : null) };
 }
 
-module.exports = { createQwenEngine, parseQwenOutput };
+module.exports = { createQwenEngine, parseQwenOutput, rotateLog };

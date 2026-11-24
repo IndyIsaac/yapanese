@@ -12,6 +12,8 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
+const { deliverNotice } = require('./engines/notice');
+const { rotateLog } = require('./engines/qwen');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
 const { locate } = require('./tools');
 const setup = require('./setup');
@@ -731,6 +733,19 @@ function notify(title, body, onClick) {
   n.show();
 }
 
+/** A notice about the speech engines. A toast when the main window is up;
+ *  otherwise (the usual case: it lives in the tray) an OS notification.
+ *  Returns whether it was delivered. */
+function tellUser(kind, message) {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  return deliverNotice({
+    windowVisible: !!win && win.isVisible() && !win.isMinimized(),
+    toast: (k, m) => win.webContents.send('toast', { kind: k, message: m }),
+    osNotify: (m) => notify('Yapanese', m),
+    osSupported: Notification.isSupported(),
+  }, kind, message);
+}
+
 /** The speech engines (Parakeet / Qwen / Whisper), created on first use. */
 let engineManager = null;
 function engines() {
@@ -740,7 +755,7 @@ function engines() {
       setup,
       log,
       logPath: path.join(app.getPath('userData'), 'llama-server.log'),
-      notify: (message) => mainWindow?.webContents.send('toast', { kind: 'warn', message }),
+      notify: (message) => tellUser('warn', message),
     });
   }
   return engineManager;
@@ -1397,11 +1412,17 @@ function language() {
       downloadTotal: qwenDownloadBytes,
       startQwen: () => engines().warm('qwen'),
       stopQwen: () => engines().release('qwen'),
+      warmEnglish: () => engines().warm(), // back from Thai: bring Parakeet up before the first dictation
       // A Thai download waits for the slot (e.g. a background Parakeet
       // download) rather than failing the user's switch.
-      runInstall: (opts, onProgress) => withInstallSlot((controller) =>
-        setup.install(opts, { signal: controller.signal, onLog: log, onProgress })),
-      notify: (kind, message) => mainWindow?.webContents.send('toast', { kind, message }),
+      runInstall: (opts, onProgress, signal) => withInstallSlot((controller) => {
+        // Switching back to English aborts this download. It may still be
+        // waiting for the slot: then it never starts.
+        if (signal?.aborted) return { ok: false, error: 'cancelled' };
+        signal?.addEventListener('abort', () => controller.abort(), { once: true });
+        return setup.install(opts, { signal: controller.signal, onLog: log, onProgress });
+      }),
+      notify: (kind, message) => tellUser(kind, message),
       log,
       broadcast: sendLanguageState,
       onChange: () => { trayMenuReady = null; updateTray(); },
@@ -1443,7 +1464,7 @@ ipcMain.handle('setup:inspect', () => refreshReadiness());
 ipcMain.handle('setup:install', async (_e, choice) => {
   if (installing) return { ok: false, error: 'An install is already running.' };
 
-  return withInstallSlot(async (controller) => {
+  const out = await withInstallSlot(async (controller) => {
     const res = await setup.install(choice, {
       signal: controller.signal,
       onLog: (line) => log(line),
@@ -1455,6 +1476,10 @@ ipcMain.handle('setup:install', async (_e, choice) => {
     // immediately instead of needing a restart.
     return { ...res, state: await refreshReadiness() };
   });
+  // A first-run install used to leave Parakeet and Thai mode until the next
+  // launch. The slot is free now, so they can start at once.
+  if (out.ok !== false && out.state?.ready) startEngines();
+  return out;
 });
 
 // Parakeet is the preferred English engine but never a requirement: Whisper
@@ -1471,6 +1496,16 @@ function ensureParakeet() {
       if (res?.ok !== false && languageMode() === 'en') engines().warm();
     })
     .catch((err) => log('parakeet: download failed —', err.message));
+}
+
+/** Everything the speech engines need once setup is complete: the background
+ *  Parakeet download, Parakeet's model load (English mode only: it is about
+ *  1 GB of RAM Thai mode does not use), and Thai mode's Qwen or its
+ *  unfinished download. Safe to call again. */
+function startEngines() {
+  ensureParakeet();
+  if (languageMode() === 'en') engines().warm();
+  language().resume();
 }
 
 ipcMain.handle('setup:cancel', () => {
@@ -1570,11 +1605,8 @@ if (!app.requestSingleInstanceLock()) {
     // their focus mid-sentence.
     const quietRelaunch = updater.consumeQuietRelaunch();
     if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
-    if (state0.ready) {
-      ensureParakeet();
-      engines().warm(); // Parakeet's model load happens now, not on the first dictation
-      language().resume(); // Thai mode: warm Qwen, or pick up an unfinished download
-    }
+    rotateLog(path.join(app.getPath('userData'), 'llama-server.log')); // it only ever grew
+    if (state0.ready) startEngines();
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
 

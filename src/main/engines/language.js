@@ -15,15 +15,20 @@ const PROGRESS_EVERY_MS = 250;   // at most 4 progress broadcasts a second
  * `installed` means Thai mode is ready (Qwen model and runtime on disk). A
  * failed download leaves the mode saved and the engine on Whisper, with the
  * reason in `error`; asking for Thai again, or the next launch, tries again.
- * Switching to English mid-download lets the download finish (it is big) but
- * the server is only started if Thai is still the mode when it lands.
+ * Switching to English mid-download aborts it (it is 3 GB nobody asked for
+ * any more): files already verified and moved into place stay, the file in
+ * progress restarts next time, and there is no error to show for it. Asking
+ * for Thai again before the aborted run has stopped starts a fresh one when
+ * it has.
  */
 function createLanguageController({
   getMode, saveMode, installed, downloadTotal = () => 0,
-  startQwen = () => {}, stopQwen = () => {}, runInstall,
+  startQwen = () => {}, stopQwen = () => {}, warmEnglish = () => {}, runInstall,
   notify = () => {}, log = () => {}, broadcast = () => {}, onChange = () => {}, now = Date.now,
 }) {
   let downloading = null;
+  let abortCtl = null;
+  let aborted = false;   // the run in flight was aborted by a switch to English
   let error = null;
   let steps = {};
   let lastProgress = -Infinity;
@@ -56,9 +61,17 @@ function createLanguageController({
   }
 
   function finish(res) {
+    const wasAborted = aborted;
     downloading = null;
+    abortCtl = null;
+    aborted = false;
     steps = {};
-    if (res && res.ok && ready()) {
+    if (wasAborted && !(res && res.ok && ready()) && (!res || !res.error || /cancel|abort/i.test(res.error))) {
+      log('language: Thai download aborted (switched to English)');
+      error = null;
+      // Thai was asked for again while the old run was stopping.
+      if (mode() === 'th-en') { startDownload({ quiet: true }); changed(); return; }
+    } else if (res && res.ok && ready()) {
       error = null;
       log('language: Thai model installed');
       if (mode() === 'th-en') safe(startQwen, 'starting Qwen');
@@ -76,11 +89,13 @@ function createLanguageController({
   function startDownload({ quiet = false } = {}) {
     if (downloading) return;
     downloading = { received: 0, total: downloadTotal() };
+    abortCtl = new AbortController();
+    aborted = false;
     steps = {};
     error = null;
     if (!quiet) notify('warn', DOWNLOADING);
     let run;
-    try { run = Promise.resolve(runInstall({ extras: ['qwen'] }, onProgress)); }
+    try { run = Promise.resolve(runInstall({ extras: ['qwen'] }, onProgress, abortCtl.signal)); }
     catch (err) { run = Promise.reject(err); }
     run.then(finish, (err) => finish({ ok: false, error: err.message }));
   }
@@ -90,6 +105,11 @@ function createLanguageController({
     const next = nextModeState(mode(), requested, installed(), { downloading: !!downloading });
     if (requested !== mode()) saveMode(next.mode);
     if (next.stopQwen) safe(stopQwen, 'stopping Qwen');
+    if (next.stopQwen) safe(warmEnglish, 'warming the English engine');
+    if (next.mode === 'en' && downloading && !aborted) {
+      aborted = true;
+      safe(() => abortCtl.abort(), 'aborting the download');
+    }
     if (next.mode === 'th-en') {
       if (next.download) startDownload();
       else if (!downloading && ready()) safe(startQwen, 'starting Qwen');
