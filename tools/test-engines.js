@@ -17,6 +17,7 @@ function test(name, fn) {
 const { pickEngine } = require('../src/main/engines');
 const { createWhisperEngine } = require('../src/main/engines/whisper');
 const { createParakeetEngine, tokensToWords } = require('../src/main/engines/parakeet');
+const { createQwenEngine, parseQwenOutput } = require('../src/main/engines/qwen');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -64,6 +65,18 @@ test('the Parakeet engine has the engine shape', () => {
   assert.equal(e.id, 'parakeet');
   assert.equal(typeof e.transcribe, 'function');
   assert.equal(typeof e.close, 'function');
+});
+
+test('parseQwenOutput takes the text after <asr_text>', () => {
+  assert.equal(parseQwenOutput('language Thai<asr_text>สวัสดี ครับ'), 'สวัสดี ครับ');
+  assert.equal(parseQwenOutput('hello'), 'hello');
+  assert.equal(parseQwenOutput(null), '');
+});
+test('the Qwen engine has the engine shape', () => {
+  const e = createQwenEngine({ runtimeDir: 'C:/nonexistent', model: 'm', mmproj: 'p' });
+  assert.equal(e.id, 'qwen');
+  for (const k of ['transcribe', 'close', 'start', 'running']) assert.equal(typeof e[k], 'function');
+  assert.equal(e.running(), false);
 });
 
 (async () => {
@@ -116,6 +129,58 @@ test('the Parakeet engine has the engine shape', () => {
     try { fs.unlinkSync(mark); } catch {}
   }
 
+  // Qwen against a fake llama-server: start is shared, a killed server is restarted once, close is safe.
+  {
+    const os = require('node:os');
+    const wav = path.join(os.tmpdir(), `yap-qwen-${process.pid}.wav`);
+    fs.writeFileSync(wav, Buffer.alloc(100));
+    const logPath = path.join(os.tmpdir(), `yap-qwen-${process.pid}.log`);
+    const eng = createQwenEngine({
+      runtimeDir: os.tmpdir(), model: 'unused', mmproj: 'unused', logPath,
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'fake-llama-server.js')],
+    });
+    try {
+      const s1 = eng.start(); const s2 = eng.start();
+      assert.equal(s1, s2, 'concurrent start shares one promise');
+      await s1;
+      assert.equal(eng.running(), true);
+      const a = await eng.transcribe({ wavPath: wav, durationSeconds: 1 });
+      assert.equal(a.ok, true, a.error);
+      assert.equal(a.text, 'hello');
+      assert.equal(a.words, undefined);
+      const pid1 = eng.pid();
+      process.kill(pid1);
+      await new Promise((r) => setTimeout(r, 300));
+      const [b, c] = await Promise.all([eng.transcribe({ wavPath: wav }), eng.transcribe({ wavPath: wav })]);
+      assert.equal(b.ok, true, b.error);
+      assert.equal(c.ok, true, c.error);
+      assert.notEqual(eng.pid(), pid1, 'server was restarted');
+      const bad = await eng.transcribe({ wavPath: 'C:/nonexistent.wav' });
+      assert.equal(bad.ok, false);
+      await eng.close(); await eng.close();
+      assert.equal(eng.running(), false);
+      const after = await eng.transcribe({ wavPath: wav });
+      assert.equal(after.ok, false);
+      console.log('ok   Qwen restarts a dead server once, shares startup, and closes cleanly');
+    } catch (err) { failed++; console.log('FAIL Qwen fake server\n     ', err.message); }
+    await eng.close();
+    // A server that exits during startup fails fast with the log tail.
+    const dud = createQwenEngine({
+      runtimeDir: os.tmpdir(), model: 'x', mmproj: 'y', logPath,
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'dying-llama-server.js')],
+    });
+    try {
+      const t0 = Date.now();
+      const r = await dud.transcribe({ wavPath: wav });
+      assert.equal(r.ok, false);
+      assert.match(r.error, /boom: bad model/);
+      assert.ok(Date.now() - t0 < 15000, 'failed fast');
+      console.log('ok   Qwen server that dies at startup fails fast with the log tail');
+    } catch (err) { failed++; console.log('FAIL Qwen startup death\n     ', err.message); }
+    await dud.close();
+    try { fs.unlinkSync(wav); fs.unlinkSync(logPath); } catch {}
+  }
+
   const pDir = process.env.YAPANESE_PARAKEET_DIR;
   const bDir = process.env.YAPANESE_BENCH_DIR;
   if (!pDir || !bDir) {
@@ -137,6 +202,36 @@ test('the Parakeet engine has the engine shape', () => {
       assert.equal(again.ok, true, 'engine still works after a bad request');
       console.log(`ok   Parakeet live: ${r.words.length} words, first call ${first} ms (incl. load), "${r.text.slice(0, 50)}"`);
     } catch (err) { failed++; console.log('FAIL Parakeet live\n     ', err.message); }
+    await eng.close();
+  }
+
+  const qDir = process.env.YAPANESE_QWEN_DIR;
+  const qModel = process.env.YAPANESE_QWEN_MODEL;
+  const qMmproj = process.env.YAPANESE_QWEN_MMPROJ;
+  const tDir = process.env.YAPANESE_THAI_DIR;
+  if (!qDir || !qModel || !qMmproj || !tDir) {
+    console.log('skip Qwen live test (set YAPANESE_QWEN_DIR, _MODEL, _MMPROJ and YAPANESE_THAI_DIR)');
+  } else {
+    const os = require('node:os');
+    const wav = path.join(tDir, JSON.parse(fs.readFileSync(path.join(tDir, 'manifest.json'), 'utf8')).th[0].file);
+    const eng = createQwenEngine({ runtimeDir: qDir, model: qModel, mmproj: qMmproj, logPath: path.join(os.tmpdir(), 'yap-qwen-live.log') });
+    try {
+      const t0 = Date.now();
+      await eng.start();
+      const cold = Date.now() - t0;
+      const r = await eng.transcribe({ wavPath: wav, durationSeconds: 10 });
+      assert.equal(r.ok, true, r.error);
+      assert.match(r.text, /[฀-๿]/, 'Thai characters');
+      const pid = eng.pid();
+      process.kill(pid);
+      await new Promise((res) => setTimeout(res, 500));
+      const t1 = Date.now();
+      const r2 = await eng.transcribe({ wavPath: wav, durationSeconds: 10 });
+      const warm = Date.now() - t1;
+      assert.equal(r2.ok, true, r2.error);
+      assert.notEqual(eng.pid(), pid);
+      console.log(`ok   Qwen live: cold start ${(cold / 1000).toFixed(1)} s, per-clip ${r.elapsedMs} ms, restart+retry ${(warm / 1000).toFixed(1)} s, "${r.text.slice(0, 40)}"`);
+    } catch (err) { failed++; console.log('FAIL Qwen live\n     ', err.message); }
     await eng.close();
   }
 
