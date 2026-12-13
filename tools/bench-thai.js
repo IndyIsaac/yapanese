@@ -158,6 +158,62 @@ function whisperEngine(model, lang) {
   };
 }
 
+/**
+ * Whisper from any whisper.cpp folder, for speed experiments (extra = space-separated flags; "noac" drops -ac).
+ *   wcli|<bin dir>|<model.bin>|<lang>|<extra>   one whisper-cli process per clip (as the app does); reports load/encode/decode
+ *   wsrv|<bin dir>|<model.bin>|<lang>|<extra>   one whisper-server kept running (model stays loaded)
+ */
+function whisperBinEngine(kind, dir, model, lang, extra) {
+  const whisper = require('../src/main/whisper');
+  const vad = path.join(whisper.modelsDir(), whisper.VAD_MODEL);
+  const ex = String(extra || '').split(/\s+/).filter(Boolean);
+  const noac = ex.includes('noac');
+  const flags = ex.filter((x) => x !== 'noac');
+  const base = ['-m', model, '-t', String(whisper.threadCount()), '-bo', '1', '-bs', '1', '-nt',
+    '-l', lang, '-mc', '0', '--vad', '-vm', vad, '-vt', '0.5', '-vspd', '200', '-vsd', '150', '-vp', '60'];
+  const tag = `${kind} ${path.basename(model).replace(/^ggml-|\.bin$/g, '')} [${lang}] ${ex.join(' ')}`.trim();
+  const stats = { n: 0, load: 0, encode: 0, decode: 0, total: 0 };
+  let server = null; let port = 0;
+  const e = {
+    name: tag,
+    stats,
+    async start() {
+      if (kind !== 'wsrv') return;
+      port = 18080 + Math.floor(Math.random() * 500);
+      server = spawn(path.join(dir, 'whisper-server.exe'), [...base, ...flags, '--port', String(port)], { cwd: dir, stdio: 'ignore' });
+      for (let i = 0; i < 120; i++) {
+        const up = await new Promise((r) => http.get(`http://127.0.0.1:${port}/`, (res) => { res.resume(); r(true); }).on('error', () => r(false)));
+        if (up) return;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new Error('whisper-server did not start');
+    },
+    async transcribe(file, seconds) {
+      if (kind === 'wsrv') {
+        const fd = new FormData();
+        fd.append('file', new Blob([fs.readFileSync(file)]), 'a.wav');
+        fd.append('response_format', 'text');
+        fd.append('temperature', '0.0');
+        const r = await fetch(`http://127.0.0.1:${port}/inference`, { method: 'POST', body: fd });
+        return (await r.text()).trim();
+      }
+      const a = [...base, '-f', file, '-np'];
+      const ac = noac ? 0 : whisper.audioContextFor(seconds);
+      if (ac > 0) a.push('-ac', String(ac));
+      a.push(...flags);
+      const r = require('node:child_process').spawnSync(path.join(dir, 'whisper-cli.exe'), a, { encoding: 'utf8', cwd: dir });
+      const t = (k) => Number((new RegExp(`${k} time =\\s+([\\d.]+) ms`).exec(r.stderr || '') || [0, 0])[1]);
+      stats.n++; stats.load += t('load'); stats.encode += t('encode'); stats.decode += t('batchd') + t('decode'); stats.total += t('total');
+      return (r.stdout || '').trim();
+    },
+    async stop() {
+      if (server) { server.kill(); server = null; }
+      if (stats.n) console.log(`  phases per clip (ms): load ${(stats.load / stats.n).toFixed(0)}, encode ${(stats.encode / stats.n).toFixed(0)}, decode ${(stats.decode / stats.n).toFixed(0)}, whisper total ${(stats.total / stats.n).toFixed(0)}`);
+    },
+  };
+  return e;
+}
+
 function post(port, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
@@ -249,10 +305,13 @@ async function run() {
   for (const spec of opt('--engines').split(',')) {
     const [kind, ...p] = spec.split('|');
     const e = isAppEngine(spec) ? createAppEngine(spec, { logPath: path.join(work, 'llama-server.log') })
+      : (kind === 'wcli' || kind === 'wsrv') ? whisperBinEngine(kind, p[0], p[1], p[2] || 'th', p[3])
+      : kind === 'cached' ? { name: `cached ${path.basename(p[0])}`, async transcribe(f) { return JSON.parse(fs.readFileSync(p[0], 'utf8')).hyps[path.basename(f)] || ''; } }
       : kind === 'whisper' ? whisperEngine(p[0], p[1] || 'auto')
       : kind === 'qwen3' ? await qwenEngine(p[0], p[1], p[2])
       : parakeetEngine(p[0]);
     try {
+      await e.start?.();
       const row = { name: e.name };
       for (const k of only) {
         let err = 0; let n = 0; let ms = 0; let enRef = 0; let enKept = 0;
