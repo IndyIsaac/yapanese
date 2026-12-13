@@ -50,7 +50,7 @@
   }
   .seg button:hover { color: var(--text); }
   .seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
-  .seg.busy button[data-mode="th-en"] { opacity: .75; }
+  .seg.busy button[data-lang="th"] { opacity: .75; }
   body.compact .seg { display: none; }
   .icon {
     width: 28px; height: 28px; border-radius: 6px; background: transparent; color: var(--text-3);
@@ -102,8 +102,8 @@
   <span class="time" id="time"></span>
   <span class="spacer"></span>
   <span class="seg" id="lang" role="group" aria-label="Language">
-    <button type="button" data-mode="en" aria-pressed="true">EN</button>
-    <button type="button" data-mode="th-en" aria-pressed="false">ไทย+EN</button>
+    <button type="button" data-lang="en" aria-pressed="true" title="English">EN</button>
+    <button type="button" data-lang="th" aria-pressed="false" title="Thai">TH</button>
   </span>
   <button id="toggle">Start</button>
   <button class="icon" id="compact" title="Collapse">

@@ -1,40 +1,67 @@
 'use strict';
 
 /**
- * Which speech engine serves a language mode. Pure, so it can be required
- * without Electron.
+ * Which speech engine serves a language mode, and how modes change. Pure, so
+ * it can be required without Electron. THE one place the mode -> engine
+ * mapping lives (swap an engine here and nowhere else).
  *
  *   en    -> Parakeet when installed
- *   th-en -> Qwen3-ASR when installed
+ *   th    -> Qwen3-ASR when installed, with the language forced to Thai
+ *   th-en -> Qwen3-ASR when installed, language left to the model (Thai and
+ *            English mixed in one sentence)
  *   anything else, or the engine missing -> Whisper, which is always the fallback
  */
 function pickEngine({ languageMode, installed } = {}) {
   const has = installed || {};
-  if (languageMode === 'th-en') return has.qwen ? 'qwen' : 'whisper';
+  if (languageMode === 'th' || languageMode === 'th-en') return has.qwen ? 'qwen' : 'whisper';
   return has.parakeet ? 'parakeet' : 'whisper';
 }
 
-const MODES = ['en', 'th-en'];
+/** The language Qwen is told to decode in, or null to let it detect. */
+function qwenLanguage(languageMode) {
+  return languageMode === 'th' ? 'Thai' : null;
+}
+
+const MODES = ['en', 'th', 'th-en'];
+const norm = (m) => (MODES.includes(m) ? m : 'en');
 
 /**
  * The outcome of asking for a language mode. Pure.
  *
  *   -> { mode, engine, download: 'qwen' | null, stopQwen?: true }
  *
- * `download` is set when Thai + English is wanted and Qwen is not on disk
+ * `download` is set when a Thai mode is wanted and Qwen is not on disk
  * (and no download is already running, per opts.downloading): the engine
  * stays Whisper until it lands. Asking for Thai again after a failed
- * download is the retry. `stopQwen` appears only when leaving Thai mode.
- * An unknown requested mode changes nothing.
+ * download is the retry. `stopQwen` appears only when leaving every Thai
+ * mode for English; moving between 'th' and 'th-en' keeps the same Qwen
+ * server. An unknown requested mode changes nothing.
  */
 function nextModeState(current, requested, installed, { downloading = false } = {}) {
   const has = installed || {};
-  const from = current === 'th-en' ? 'th-en' : 'en';
+  const from = norm(current);
   const mode = MODES.includes(requested) ? requested : from;
   const out = { mode, engine: pickEngine({ languageMode: mode, installed: has }), download: null };
-  if (mode === 'th-en' && !has.qwen && !downloading) out.download = 'qwen';
-  if (from === 'th-en' && mode === 'en') out.stopQwen = true;
+  if (mode !== 'en' && !has.qwen && !downloading) out.download = 'qwen';
+  if (from !== 'en' && mode === 'en') out.stopQwen = true;
   return out;
 }
 
-module.exports = { pickEngine, nextModeState, MODES };
+/** The EN / TH chips: flip one. At least one stays on, so the last one on is a no-op. */
+function toggleMode(current, which) {
+  const m = norm(current);
+  let en = m !== 'th';
+  let th = m !== 'en';
+  if (which === 'en') en = !en;
+  else if (which === 'th') th = !th;
+  else return m;
+  if (!en && !th) return m;
+  return en && th ? 'th-en' : en ? 'en' : 'th';
+}
+
+/** The HUD badge: EN -> TH -> EN+TH -> EN. */
+function cycleMode(current) {
+  return { en: 'th', th: 'th-en', 'th-en': 'en' }[current] || 'th';
+}
+
+module.exports = { pickEngine, nextModeState, qwenLanguage, toggleMode, cycleMode, MODES };

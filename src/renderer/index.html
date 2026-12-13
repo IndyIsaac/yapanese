@@ -179,13 +179,13 @@
           <div class="field">
             <div class="label">
               <b>Language</b>
-              <span id="language-note">English uses the fast English model. Thai + English handles Thai and mixed speech and needs a one-time 2.5 GB download.</span>
+              <span id="language-note">Both on = Thai and English mixed in the same sentence. Thai needs a one-time 2.5 GB download.</span>
             </div>
             <div class="control">
-              <select id="language">
-                <option value="en">English</option>
-                <option value="th-en">Thai + English</option>
-              </select>
+              <span class="chips" id="language" role="group" aria-label="Language">
+                <button type="button" data-lang="en" aria-pressed="true">EN</button>
+                <button type="button" data-lang="th" aria-pressed="false">TH</button>
+              </span>
             </div>
           </div>
           <div class="note" id="language-progress" hidden></div>

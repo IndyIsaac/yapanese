@@ -539,19 +539,18 @@ function endDrag(pointerId) {
   if (!movedWhileDown) api.hudOpen();
 }
 
-// The language badge: a click while idle flips English <-> Thai + English.
+// The language badge: a click while idle steps EN -> TH -> EN+TH -> EN.
 // Its pointer events stop here so pressing it neither starts a drag nor, on
 // release, counts as a click on the pill (which opens the history).
 const langBadge = document.getElementById('lang');
-let languageMode = 'en';
+const BADGE = { en: 'EN', th: 'TH', 'th-en': 'EN+TH' };
+const BADGE_NAME = { en: 'English', th: 'Thai', 'th-en': 'Thai + English (mixed)' };
 function applyLanguage(st) {
-  languageMode = st.mode === 'th-en' ? 'th-en' : 'en';
-  langBadge.textContent = languageMode === 'th-en' ? 'TH' : 'EN';
+  const mode = BADGE[st.mode] ? st.mode : 'en';
+  langBadge.textContent = BADGE[mode];
+  langBadge.classList.toggle('long', mode === 'th-en');   // 5 characters: smaller type, same pill width
   const dl = st.downloading;
-  langBadge.title = languageMode === 'th-en'
-    ? (dl ? 'Language: Thai + English (downloading the Thai model, standard model for now). Click to switch.'
-          : 'Language: Thai + English. Click to switch.')
-    : 'Language: English. Click to switch.';
+  langBadge.title = `Language: ${BADGE_NAME[mode]}${dl && mode !== 'en' ? ' (downloading the Thai model, standard model for now)' : ''}. Click to switch.`;
 }
 for (const type of ['pointerdown', 'pointerup', 'pointercancel']) {
   langBadge.addEventListener(type, (e) => e.stopPropagation());
@@ -559,7 +558,7 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel']) {
 langBadge.addEventListener('click', (e) => {
   e.stopPropagation();
   if (pill.dataset.state !== 'idle') return;
-  api.setLanguage(languageMode === 'en' ? 'th-en' : 'en').then(applyLanguage);
+  api.cycleLanguage().then(applyLanguage);
 });
 api.on('language:state', applyLanguage);
 api.getLanguage().then(applyLanguage);

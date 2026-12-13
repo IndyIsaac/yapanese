@@ -14,7 +14,7 @@ function test(name, fn) {
   catch (err) { failed++; console.log('FAIL', name, '\n     ', err.message); }
 }
 
-const { pickEngine, nextModeState } = require('../src/main/engines');
+const { pickEngine, nextModeState, qwenLanguage, toggleMode, cycleMode } = require('../src/main/engines');
 const { createWhisperEngine } = require('../src/main/engines/whisper');
 const { createParakeetEngine, tokensToWords } = require('../src/main/engines/parakeet');
 const { createQwenEngine, parseQwenOutput } = require('../src/main/engines/qwen');
@@ -166,6 +166,44 @@ test('nextModeState: an invalid mode changes nothing', () => {
   assert.deepEqual(nextModeState('th-en', 'fr', { qwen: true }), { mode: 'th-en', engine: 'qwen', download: null });
   assert.deepEqual(nextModeState('en', undefined, { parakeet: false }), { mode: 'en', engine: 'whisper', download: null });
 });
+test('Thai only uses Qwen when it is installed, Whisper without it', () => {
+  assert.equal(pickEngine({ languageMode: 'th', installed: { parakeet: true, qwen: true } }), 'qwen');
+  assert.equal(pickEngine({ languageMode: 'th', installed: { parakeet: true, qwen: false } }), 'whisper');
+});
+test('qwenLanguage: only Thai-only forces a language', () => {
+  assert.equal(qwenLanguage('th'), 'Thai');
+  assert.equal(qwenLanguage('th-en'), null);
+  assert.equal(qwenLanguage('en'), null);
+  assert.equal(qwenLanguage(undefined), null);
+});
+test('nextModeState: English to Thai-only downloads Qwen when missing, uses it when present', () => {
+  assert.deepEqual(nextModeState('en', 'th', { qwen: false }), { mode: 'th', engine: 'whisper', download: 'qwen' });
+  assert.deepEqual(nextModeState('en', 'th', { qwen: true }), { mode: 'th', engine: 'qwen', download: null });
+});
+test('nextModeState: Thai-only and both swap with no Qwen stop and no download when it is installed', () => {
+  assert.deepEqual(nextModeState('th', 'th-en', { qwen: true }), { mode: 'th-en', engine: 'qwen', download: null });
+  assert.deepEqual(nextModeState('th-en', 'th', { qwen: true }), { mode: 'th', engine: 'qwen', download: null });
+});
+test('nextModeState: Thai-only back to English stops Qwen; a running download is not doubled', () => {
+  assert.deepEqual(nextModeState('th', 'en', { parakeet: true }), { mode: 'en', engine: 'parakeet', download: null, stopQwen: true });
+  assert.deepEqual(nextModeState('th', 'th-en', { qwen: false }, { downloading: true }), { mode: 'th-en', engine: 'whisper', download: null });
+});
+test('toggleMode: each chip flips, and the last one on cannot be turned off', () => {
+  assert.equal(toggleMode('en', 'th'), 'th-en');
+  assert.equal(toggleMode('th', 'en'), 'th-en');
+  assert.equal(toggleMode('th-en', 'th'), 'en');
+  assert.equal(toggleMode('th-en', 'en'), 'th');
+  assert.equal(toggleMode('en', 'en'), 'en');
+  assert.equal(toggleMode('th', 'th'), 'th');
+  assert.equal(toggleMode('en', 'fr'), 'en');
+  assert.equal(toggleMode('weird', 'th'), 'th-en');
+});
+test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
+  assert.equal(cycleMode('en'), 'th');
+  assert.equal(cycleMode('th'), 'th-en');
+  assert.equal(cycleMode('th-en'), 'en');
+  assert.equal(cycleMode('weird'), 'th');
+});
 (async () => {
   // --- engine manager: lazy engines, per-call choice, Whisper fallback ---
   const { createEngineManager } = require('../src/main/engines/manager');
@@ -216,7 +254,9 @@ test('nextModeState: an invalid mode changes nothing', () => {
       await run({ languageMode: 'th-en', language: 'ja' });
       await run({ languageMode: 'th-en' });
       await run({ languageMode: 'en', language: 'en' });
-      assert.deepEqual(seen, [['plain', 'th'], ['words', 'th'], ['plain', 'ja'], ['plain', 'th'], ['plain', 'en']]);
+      await run({ languageMode: 'th', language: 'en' });
+      await run({ languageMode: 'th', language: 'ja' });
+      assert.deepEqual(seen, [['plain', 'th'], ['words', 'th'], ['plain', 'ja'], ['plain', 'th'], ['plain', 'en'], ['plain', 'th'], ['plain', 'ja']]);
     } finally { transcriberMod.transcribe = t0; whisperMod.transcribe = w0; }
   });
   await mgrTest('manager: English dictation goes to Parakeet and is tagged', async () => {
@@ -505,6 +545,57 @@ test('nextModeState: an invalid mode changes nothing', () => {
     assert.equal(r.s.toasts.length, 1);
     assert.equal(r.ctl.state().error, 'network down');
   });
+  await mgrTest('language: English to Thai-only downloads like both-languages mode and starts Qwen when done', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th');
+    assert.deepEqual(s.saved, ['th']);
+    assert.deepEqual(s.installs[0].opts, { extras: ['qwen'] });
+    s.qwen = true; s.installs[0].resolve({ ok: true });
+    await tick();
+    assert.deepEqual(s.calls, ['start']);
+    assert.equal(ctl.state().mode, 'th');
+  });
+  await mgrTest('language: Thai-only <-> both never stops or restarts Qwen, and never downloads twice', async () => {
+    const { s, ctl } = langRig({ qwen: true });
+    ctl.set('th');
+    assert.deepEqual(s.calls, ['start']);
+    ctl.set('th-en'); ctl.set('th'); ctl.set('th-en');
+    assert.deepEqual(s.calls, ['start'], 'no stop, no second start');
+    assert.deepEqual(s.saved, ['th', 'th-en', 'th', 'th-en']);
+    assert.equal(s.installs.length, 0);
+    ctl.set('en');
+    assert.deepEqual(s.calls, ['start', 'stop']);
+  });
+  await mgrTest('language: swapping Thai-only <-> both mid-download keeps the one download; English aborts it', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th'); ctl.set('th-en');
+    assert.equal(s.installs.length, 1);
+    assert.equal(s.installs[0].signal.aborted, false);
+    ctl.set('en');
+    assert.equal(s.installs[0].signal.aborted, true);
+  });
+  await mgrTest('language: a failed Thai-only download toasts and records the error', async () => {
+    const { s, ctl } = langRig();
+    ctl.set('th');
+    s.installs[0].resolve({ ok: false, error: 'network down' });
+    await tick();
+    assert.equal(ctl.state().error, 'network down');
+    assert.match(s.toasts[1][1], /network down/);
+  });
+  await mgrTest('language: launch resume warms Qwen in Thai-only mode too', async () => {
+    const r = langRig({ mode: 'th', qwen: true });
+    r.ctl.resume();
+    assert.deepEqual(r.s.calls, ['start']);
+  });
+  await mgrTest('language: toggle and cycle go through the same switch', async () => {
+    const { s, ctl } = langRig({ qwen: true });
+    ctl.toggle('th'); assert.equal(ctl.state().mode, 'th-en');
+    ctl.toggle('en'); assert.equal(ctl.state().mode, 'th');
+    ctl.toggle('th'); assert.equal(ctl.state().mode, 'th', 'last one on stays on');
+    ctl.cycle(); assert.equal(ctl.state().mode, 'th-en');
+    ctl.cycle(); assert.equal(ctl.state().mode, 'en');
+    assert.deepEqual(s.saved, ['th-en', 'th', 'th-en', 'en']);
+  });
   await mgrTest('language: an invalid mode is ignored', async () => {
     const { s, ctl } = langRig();
     ctl.set('fr');
@@ -542,6 +633,23 @@ test('nextModeState: an invalid mode changes nothing', () => {
     assert.equal(ctl.state().downloading.received, 950);
     s.t = 1200; onProgress({ id: 'llama', phase: 'download', received: 9999, total: 200 });
     assert.equal(ctl.state().downloading.received, 1000);
+  });
+  await mgrTest('manager: Thai-only asks Qwen to force Thai; both-languages mode does not', async () => {
+    const th = rig({ mode: 'th' });
+    const r = await th.mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'qwen');
+    assert.equal(th.engines.qwen.calls[0].forceLanguage, 'Thai');
+    const both = rig({ mode: 'th-en' });
+    await both.mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(both.engines.qwen.calls[0].forceLanguage, undefined);
+  });
+  await mgrTest('manager: switching Thai-only <-> both keeps the same Qwen engine (no restart)', async () => {
+    const { state, engines, mgr } = rig({ mode: 'th' });
+    await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    state.mode = 'th-en';
+    await mgr.currentEngine().transcribe({ wavPath: 'b.wav', durationSeconds: 2 });
+    assert.equal(state.made.filter((m) => m[0] === 'qwen').length, 1);
+    assert.equal(engines.qwen.closed, 0);
   });
   await mgrTest('manager: a thrown engine counts as a failure; Whisper failing is returned as is', async () => {
     const p = fake('parakeet', () => { throw new Error('crash'); });
@@ -692,6 +800,19 @@ test('nextModeState: an invalid mode changes nothing', () => {
         assert.equal(r.text, ls.map((_, i) => `hello ${i + 1}`).join(' '));
         for (const l of ls) assert.ok(l.bytes <= (36 * rate * 2) + 44, 'piece over 36 s');
         assert.equal(ls.reduce((n, l) => n + l.bytes - 44, 0), 100 * rate * 2, 'every sample sent once');
+      }],
+      ['Thai-only sends a "language Thai<asr_text>" assistant prefill, and only then; the text still parses', async () => {
+        fresh(); mk(2);
+        const eng = mkEng();
+        const plain = await eng.transcribe({ wavPath: wav, durationSeconds: 2 });
+        const forced = await eng.transcribe({ wavPath: wav, durationSeconds: 2, forceLanguage: 'Thai' });
+        await eng.close();
+        assert.equal(plain.ok, true, plain.error);
+        assert.equal(forced.ok, true, forced.error);
+        const [a, b] = lines();
+        assert.equal(a.prefill, null);
+        assert.equal(b.prefill, 'language Thai<asr_text>');
+        assert.equal(forced.text, 'hello');
       }],
       ['audio of 40 s goes in one request, with a token budget that scales', async () => {
         fresh(); mk(40);

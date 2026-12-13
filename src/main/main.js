@@ -12,6 +12,7 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
+const { MODES } = require('./engines');
 const { deliverNotice } = require('./engines/notice');
 const { rotateLog } = require('./engines/qwen');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
@@ -543,7 +544,8 @@ function buildTrayMenu() {
       label: 'Language',
       submenu: [
         { label: 'English', type: 'radio', checked: languageMode() === 'en', click: () => language().set('en') },
-        { label: 'Thai + English', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
+        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => language().set('th') },
+        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
       ],
     },
     { label: 'Open meeting transcripts', click: () => {
@@ -1382,7 +1384,7 @@ ipcMain.handle('update:install', () => updater.install());
 /** Clicking the pill opens the transcript it is telling you about. */
 // ------------------------------------------------------------ language mode
 
-const languageMode = () => (store.settings().languageMode === 'th-en' ? 'th-en' : 'en');
+const languageMode = () => (MODES.includes(store.settings().languageMode) ? store.settings().languageMode : 'en');
 
 // Qwen's model alone is 2.5 GB; the llama runtime is extra. The runtime's size
 // depends on the GPU, which is detected once, so until then assume the small one.
@@ -1433,6 +1435,8 @@ function language() {
 
 ipcMain.handle('language:get', () => language().state());
 ipcMain.handle('language:set', (_e, mode) => language().set(mode));
+ipcMain.handle('language:toggle', (_e, which) => language().toggle(which));   // the EN / TH chips
+ipcMain.handle('language:cycle', () => language().cycle());                   // the HUD badge
 
 ipcMain.on('hud:open', () => showMainWindow('history'));
 

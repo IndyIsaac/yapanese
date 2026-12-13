@@ -65,9 +65,11 @@ contextBridge.exposeInMainWorld('yapanese', {
   meetingPanelCompact: (on) => ipcRenderer.send('meeting-panel:compact', on),
   meetingPanelHide: () => ipcRenderer.send('meeting-panel:hide'),
 
-  // language mode (every window): 'en' | 'th-en'
+  // language mode (every window): 'en' | 'th' | 'th-en' (both). toggle('en'|'th') flips one chip, cycle() steps the badge.
   getLanguage: () => ipcRenderer.invoke('language:get'),
   setLanguage: (mode) => ipcRenderer.invoke('language:set', mode),
+  toggleLanguage: (which) => ipcRenderer.invoke('language:toggle', which),
+  cycleLanguage: () => ipcRenderer.invoke('language:cycle'),
 
   // events
   on: (channel, handler) => {

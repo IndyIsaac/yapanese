@@ -4,7 +4,7 @@
 // appended per spawn), FAKE_LLAMA_FAIL_FIRST (this many first spawns answer
 // chat requests with FAKE_LLAMA_MODE: '500', '400' or 'drop', while staying
 // alive). FAKE_LLAMA_REQLOG (file) gets one JSON line per chat request:
-// { maxTokens, bytes }. FAKE_LLAMA_LENGTH=1 makes every answer stop on the
+// { maxTokens, bytes, prefill } (prefill: a final assistant message's text, else null). FAKE_LLAMA_LENGTH=1 makes every answer stop on the
 // token limit (finish_reason 'length'). FAKE_LLAMA_NUMBER=1 numbers the
 // answers: "hello 1", "hello 2", ...
 const fs = require('node:fs');
@@ -27,7 +27,9 @@ http.createServer((req, res) => {
       let body = {};
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
       const audio = body.messages?.[0]?.content?.[0]?.input_audio?.data || '';
-      fs.appendFileSync(process.env.FAKE_LLAMA_REQLOG, JSON.stringify({ maxTokens: body.max_tokens, bytes: Buffer.from(audio, 'base64').length }) + '\n');
+      const last = (body.messages || []).slice(-1)[0];
+      const prefill = last && last.role === 'assistant' ? last.content : null;
+      fs.appendFileSync(process.env.FAKE_LLAMA_REQLOG, JSON.stringify({ maxTokens: body.max_tokens, bytes: Buffer.from(audio, 'base64').length, prefill }) + '\n');
       seq = fs.readFileSync(process.env.FAKE_LLAMA_REQLOG, 'utf8').split('\n').filter(Boolean).length;
     }
     if (failing && process.env.FAKE_LLAMA_MODE === 'drop') return req.socket.destroy();

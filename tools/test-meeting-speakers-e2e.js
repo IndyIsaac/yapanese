@@ -5,7 +5,7 @@
 // loopback captures it as the call, then check the saved transcript names the
 // right number of people and puts each line under the right one.
 //
-//   node tools/test-meeting-speakers-e2e.js <fixtureDir> [--shot <png>] [--mode en|th-en]
+//   node tools/test-meeting-speakers-e2e.js <fixtureDir> [--shot <png>] [--mode en|th|th-en]
 //
 // --mode sets languageMode in the app's settings.json for the run (the app has
 // no env hook for it) and puts the file back exactly as it was afterwards.
@@ -21,7 +21,7 @@ const args = process.argv.slice(2);
 const fixture = args[0];
 const shot = args.includes('--shot') ? args[args.indexOf('--shot') + 1] : null;
 const mode = args.includes('--mode') ? args[args.indexOf('--mode') + 1] : null;
-if (mode && mode !== 'en' && mode !== 'th-en') { console.error('--mode must be en or th-en'); process.exit(2); }
+if (mode && mode !== 'en' && mode !== 'th' && mode !== 'th-en') { console.error('--mode must be en, th or th-en'); process.exit(2); }
 const manifest = JSON.parse(fs.readFileSync(path.join(fixture, 'manifest.json'), 'utf8').replace(/^﻿/, ''));
 const dir = path.join(os.homedir(), 'Documents', 'Yapanese Meetings');
 const before = new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);

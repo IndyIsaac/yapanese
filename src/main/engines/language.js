@@ -1,6 +1,6 @@
 'use strict';
 
-const { nextModeState, MODES } = require('./index');
+const { nextModeState, toggleMode, cycleMode, MODES } = require('./index');
 
 const DOWNLOADING = "Thai mode is downloading (2.5 GB). Using the standard model until it's ready.";
 const PROGRESS_EVERY_MS = 250;   // at most 4 progress broadcasts a second
@@ -9,7 +9,8 @@ const PROGRESS_EVERY_MS = 250;   // at most 4 progress broadcasts a second
  * The language-mode switch. Electron-free: everything it touches is injected.
  *
  *   state() -> { mode, installed, downloading: null | { received, total }, error }
- *   set(mode)  the user's choice (tray, panel, settings, pill)
+ *   set(mode)  the user's choice (tray): 'en' | 'th' | 'th-en'
+ *   toggle('en'|'th'), cycle()  the EN / TH chips and the HUD badge, both routed through set()
  *   resume()   at launch: warm Qwen, or pick up a download that never finished
  *
  * `installed` means Thai mode is ready (Qwen model and runtime on disk). A
@@ -33,7 +34,8 @@ function createLanguageController({
   let steps = {};
   let lastProgress = -Infinity;
 
-  const mode = () => (getMode() === 'th-en' ? 'th-en' : 'en');
+  const mode = () => (MODES.includes(getMode()) ? getMode() : 'en');
+  const thai = () => mode() !== 'en';
   const ready = () => !!(installed() || {}).qwen;
 
   function state() {
@@ -70,18 +72,18 @@ function createLanguageController({
       log('language: Thai download aborted (switched to English)');
       error = null;
       // Thai was asked for again while the old run was stopping.
-      if (mode() === 'th-en') { startDownload({ quiet: true }); changed(); return; }
+      if (thai()) { startDownload({ quiet: true }); changed(); return; }
     } else if (res && res.ok && ready()) {
       error = null;
       log('language: Thai model installed');
-      if (mode() === 'th-en') safe(startQwen, 'starting Qwen');
+      if (thai()) safe(startQwen, 'starting Qwen');
     } else {
       error = (res && res.error) || 'the Thai model files are missing after the download';
       log('language: Thai download failed —', error);
       // A cancel (the Setup screen's button) or a switch back to English is not
       // news; a real failure while Thai is wanted is. The error is recorded either way.
       const cancelled = /cancel|abort/i.test(error);
-      if (!cancelled && mode() === 'th-en') notify('error', `Thai mode could not finish downloading (${error}). Using the standard model. Turn Thai mode on again to retry.`);
+      if (!cancelled && thai()) notify('error', `Thai mode could not finish downloading (${error}). Using the standard model. Turn Thai mode on again to retry.`);
     }
     changed();
   }
@@ -103,28 +105,35 @@ function createLanguageController({
   function set(requested) {
     if (!MODES.includes(requested)) return state();
     const next = nextModeState(mode(), requested, installed(), { downloading: !!downloading });
-    if (requested !== mode()) saveMode(next.mode);
+    const from = mode();
+    if (requested !== from) saveMode(next.mode);
     if (next.stopQwen) safe(stopQwen, 'stopping Qwen');
     if (next.stopQwen) safe(warmEnglish, 'warming the English engine');
     if (next.mode === 'en' && downloading && !aborted) {
       aborted = true;
       safe(() => abortCtl.abort(), 'aborting the download');
     }
-    if (next.mode === 'th-en') {
+    if (next.mode !== 'en') {
       if (next.download) startDownload();
-      else if (!downloading && ready()) safe(startQwen, 'starting Qwen');
+      // Thai only <-> both share one Qwen server; only coming from English starts it.
+      else if (!downloading && ready() && (from === 'en' || requested === from)) safe(startQwen, 'starting Qwen');
     }
     changed();
     return state();
   }
 
   function resume() {
-    if (mode() !== 'th-en') return;
+    if (!thai()) return;
     if (ready()) safe(startQwen, 'starting Qwen');
     else if (!error && !downloading) { startDownload({ quiet: true }); changed(); }
   }
 
-  return { state, set, resume };
+  /** One EN / TH chip clicked. */
+  function toggle(which) { return set(toggleMode(mode(), which)); }
+  /** The HUD badge clicked. */
+  function cycle() { return set(cycleMode(mode())); }
+
+  return { state, set, toggle, cycle, resume };
 }
 
 module.exports = { createLanguageController };

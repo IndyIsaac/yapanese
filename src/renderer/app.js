@@ -268,16 +268,21 @@ async function renderDiagnostics() {
 }
 
 function renderLanguage(st) {
-  el('language').value = st.mode;
+  for (const b of el('language').querySelectorAll('button')) {
+    const lit = b.dataset.lang === 'en' ? st.mode !== 'th' : st.mode !== 'en';
+    b.setAttribute('aria-pressed', String(lit));
+  }
   const line = el('language-progress');
   const dl = st.downloading;
   const mb = (n) => `${Math.round(n / 1048576)} MB`;
-  line.hidden = !(dl || (st.error && st.mode === 'th-en'));
+  line.hidden = !(dl || (st.error && st.mode !== 'en'));
   line.textContent = dl
     ? `Downloading the Thai model: ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}% (${mb(dl.received)} of ${mb(dl.total)}). The standard model is used until it finishes.`
-    : st.error && st.mode === 'th-en' ? `The Thai download did not finish (${st.error}). Choose Thai + English again to retry.` : '';
+    : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH off and on again to retry.` : '';
 }
-el('language').addEventListener('change', async (e) => renderLanguage(await api.setLanguage(e.target.value)));
+for (const b of el('language').querySelectorAll('button')) {
+  b.addEventListener('click', async () => renderLanguage(await api.toggleLanguage(b.dataset.lang)));
+}
 api.on('language:state', renderLanguage);
 api.getLanguage().then(renderLanguage);
 

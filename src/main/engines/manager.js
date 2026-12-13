@@ -1,10 +1,10 @@
 'use strict';
 
-const { pickEngine } = require('./index');
+const { pickEngine, qwenLanguage } = require('./index');
 
 const FALLBACK_NOTICE = {
   parakeet: 'The English model failed, so the standard model was used.',
-  qwen: 'The Thai + English model failed, so the standard model was used.',
+  qwen: 'The Thai model failed, so the standard model was used.',
 };
 
 /**
@@ -102,11 +102,14 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
         async transcribe(req) { return { ...(await primary.transcribe(req)), engine: 'whisper' }; },
       };
     }
+    // Thai-only mode tells Qwen which language to decode in; the fallback gets
+    // the plain request (Whisper picks its language from the mode itself).
+    const forced = id === 'qwen' ? qwenLanguage(languageMode) : null;
     return {
       id,
       async transcribe(req) {
         let res;
-        try { await releasing[id]; res = await primary.transcribe(req); }
+        try { await releasing[id]; res = await primary.transcribe(forced ? { ...req, forceLanguage: forced } : req); }
         catch (err) { res = { ok: false, error: err.message }; }
         if (res && res.ok) return { ...res, engine: id };
         log(`engine: ${id} failed (${res && res.error}); retrying with whisper`);

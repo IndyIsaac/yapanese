@@ -133,17 +133,19 @@ $('open').addEventListener('click', () => api.meetingOpenFile());
 
 // Language mode. Engine choice is made per segment in the main process, so a
 // switch mid-meeting applies from the next sentence and never splits one.
+// Two chips, EN and TH; both lit means Thai and English mixed in one sentence.
 function applyLanguage(st) {
-  for (const b of $('lang').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === st.mode));
+  const lit = { en: st.mode !== 'th', th: st.mode !== 'en' };
+  for (const b of $('lang').querySelectorAll('button')) b.setAttribute('aria-pressed', String(lit[b.dataset.lang]));
   const dl = st.downloading;
   $('lang').classList.toggle('busy', !!dl);
-  const th = $('lang').querySelector('[data-mode="th-en"]');
+  const th = $('lang').querySelector('[data-lang="th"]');
   th.title = dl ? `Downloading the Thai model… ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}%`
-    : st.error ? `Thai download failed: ${st.error}. Click to retry.`
-    : '';
+    : st.error && st.mode !== 'en' ? `Thai download failed: ${st.error}. Click to retry.`
+    : 'Thai. With EN also on: Thai and English mixed in one sentence';
 }
 for (const b of $('lang').querySelectorAll('button')) {
-  b.addEventListener('click', () => api.setLanguage(b.dataset.mode).then(applyLanguage));
+  b.addEventListener('click', () => api.toggleLanguage(b.dataset.lang).then(applyLanguage));
 }
 api.on('language:state', applyLanguage);
 api.getLanguage().then(applyLanguage);

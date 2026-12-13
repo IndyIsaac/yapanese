@@ -189,11 +189,13 @@ function createQwenEngine({
    *  or hung server is replaced and the piece retried once; a fault of the
    *  request itself (HTTP 4xx, output cut by the token limit) is reported
    *  as-is, leaving the healthy server alone. */
-  async function transcribePiece(audioB64, seconds) {
-    const body = {
-      messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } }] }],
-      temperature: 0, max_tokens: qwenMaxTokens(seconds),
-    };
+  async function transcribePiece(audioB64, seconds, forceLanguage = null) {
+    const messages = [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } }] }];
+    // Qwen3-ASR answers "language X<asr_text>TEXT". A final assistant message
+    // is continued by llama-server, so starting it with the language header
+    // makes the model decode in that language instead of detecting one.
+    if (forceLanguage) messages.push({ role: 'assistant', content: `language ${forceLanguage}<asr_text>` });
+    const body = { messages, temperature: 0, max_tokens: qwenMaxTokens(seconds) };
     let lastError = 'unknown error';
     for (let attempt = 0; attempt < 2; attempt++) {
       let rec = null;
@@ -222,7 +224,7 @@ function createQwenEngine({
     return { ok: false, error: lastError };
   }
 
-  async function transcribe({ wavPath, durationSeconds }) {
+  async function transcribe({ wavPath, durationSeconds, forceLanguage = null }) {
     const started = Date.now();
     const done = (res) => ({ ...res, elapsedMs: Date.now() - started });
     if (closed) return done(closedResult());
@@ -240,7 +242,7 @@ function createQwenEngine({
     }
     const texts = [];
     for (const piece of pieces) {
-      const r = await transcribePiece(piece.audio, piece.seconds);
+      const r = await transcribePiece(piece.audio, piece.seconds, forceLanguage);
       if (!r.ok) return done(r);
       texts.push(r.text);
     }
