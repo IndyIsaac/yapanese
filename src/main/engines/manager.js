@@ -1,10 +1,12 @@
 'use strict';
 
+const path = require('node:path');
 const { pickEngine, qwenLanguage } = require('./index');
 
 const FALLBACK_NOTICE = {
   parakeet: 'The English model failed, so the standard model was used.',
   qwen: 'The Thai model failed, so the standard model was used.',
+  openthai: 'The Thai model failed, so the standard model was used.',
 };
 
 /**
@@ -24,6 +26,7 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
   const make = factories || {
     parakeet: (dir) => require('./parakeet').createParakeetEngine(dir),
     qwen: (opts) => require('./qwen').createQwenEngine(opts),
+    openthai: (opts) => require('./openthai').createOpenThaiEngine(opts),
     whisper: (get) => require('./whisper').createWhisperEngine(get),
   };
   const engines = {};
@@ -35,14 +38,19 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
     const p = setup.paths();
     if (id === 'parakeet') {
       engines.parakeet = make.parakeet(p.parakeetDir);
-    } else if (id === 'qwen') {
-      const inst = make.qwen({ runtimeDir: p.llamaDir, model: p.qwenModel, mmproj: p.qwenMmproj, logPath, log });
-      engines.qwen = inst;
+    } else if (id === 'qwen' || id === 'openthai') {
+      const inst = id === 'qwen'
+        ? make.qwen({ runtimeDir: p.llamaDir, model: p.qwenModel, mmproj: p.qwenMmproj, logPath, log })
+        : make.openthai({
+          binDir: p.whisperBinDir, model: p.openthaiModel, vadModel: p.vadModel, log,
+          logPath: logPath ? path.join(path.dirname(logPath), 'whisper-server.log') : undefined,
+        });
+      engines[id] = inst;
       // Load the model now rather than on the first segment, but only once an
-      // older Qwen that is still closing has let go of the port and the GPU.
-      const gate = releasing.qwen;
-      const begin = () => (engines.qwen === inst ? inst.start() : undefined);
-      Promise.resolve(gate ? gate.then(begin) : begin()).catch((err) => log('qwen: start failed —', err.message));
+      // older one that is still closing has let go of the port and the GPU.
+      const gate = releasing[id];
+      const begin = () => (engines[id] === inst ? inst.start() : undefined);
+      Promise.resolve(gate ? gate.then(begin) : begin()).catch((err) => log(`${id}: start failed —`, err.message));
     } else {
       engines.whisper = make.whisper(getSettings);
     }
@@ -50,7 +58,7 @@ function createEngineManager({ getSettings, setup, log = () => {}, notify = () =
   }
 
   /** Create an engine early so its model load is not paid by the first use:
-   *  Parakeet by default, or Qwen (which also starts its server). A factory
+   *  Parakeet by default, or Qwen / OpenThai (which also start their servers). A factory
    *  that throws is logged and left for the Whisper fallback. */
   function warm(id = 'parakeet') {
     if (!setup.installed()[id]) return;

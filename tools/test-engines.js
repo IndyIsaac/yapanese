@@ -18,6 +18,7 @@ const { pickEngine, nextModeState, qwenLanguage, toggleMode, cycleMode } = requi
 const { createWhisperEngine } = require('../src/main/engines/whisper');
 const { createParakeetEngine, tokensToWords } = require('../src/main/engines/parakeet');
 const { createQwenEngine, parseQwenOutput } = require('../src/main/engines/qwen');
+const { createOpenThaiEngine, parseOpenThaiOutput, serverArgs } = require('../src/main/engines/openthai');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -204,6 +205,66 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
   assert.equal(cycleMode('th-en'), 'en');
   assert.equal(cycleMode('weird'), 'th');
 });
+
+const IN = (o) => ({ parakeet: true, qwen: false, openthai: false, ...o });
+test('mapping: Thai and Thai + English use OpenThai when installed, even beside Qwen', () => {
+  for (const languageMode of ['th', 'th-en']) {
+    assert.equal(pickEngine({ languageMode, installed: IN({ openthai: true }) }), 'openthai');
+    assert.equal(pickEngine({ languageMode, installed: IN({ openthai: true, qwen: true }) }), 'openthai');
+  }
+});
+test('mapping: without OpenThai, Thai modes use Qwen, then Whisper', () => {
+  for (const languageMode of ['th', 'th-en']) {
+    assert.equal(pickEngine({ languageMode, installed: IN({ qwen: true }) }), 'qwen');
+    assert.equal(pickEngine({ languageMode, installed: IN({}) }), 'whisper');
+  }
+});
+test('mapping: English never uses OpenThai or Qwen', () => {
+  assert.equal(pickEngine({ languageMode: 'en', installed: IN({ openthai: true, qwen: true }) }), 'parakeet');
+  assert.equal(pickEngine({ languageMode: 'en', installed: IN({ parakeet: false, openthai: true, qwen: true }) }), 'whisper');
+});
+test('mapping: Qwen keeps its forced-Thai prefill; OpenThai gets no language from here', () => {
+  assert.equal(qwenLanguage('th'), 'Thai');
+});
+test('nextModeState: OpenThai installed means no download and the OpenThai engine', () => {
+  assert.deepEqual(nextModeState('en', 'th-en', IN({ openthai: true })), { mode: 'th-en', engine: 'openthai', download: null });
+  assert.deepEqual(nextModeState('en', 'th', IN({ openthai: true })), { mode: 'th', engine: 'openthai', download: null });
+});
+test('nextModeState: leaving Thai for English still asks to stop the Thai engine', () => {
+  assert.deepEqual(nextModeState('th-en', 'en', IN({ openthai: true })), { mode: 'en', engine: 'parakeet', download: null, stopQwen: true });
+});
+test('the OpenThai engine has the engine shape', () => {
+  const e = createOpenThaiEngine({ binDir: 'C:/nonexistent', model: 'm' });
+  assert.equal(e.id, 'openthai');
+  for (const f of ['transcribe', 'close', 'start', 'running']) assert.equal(typeof e[f], 'function', f);
+});
+test('openthai serverArgs: language th, beam 5, no -ac, no -nfa, on the given port', () => {
+  const a = serverArgs({ model: 'M.bin', port: 1234, vadModel: null });
+  const at = (f) => a[a.indexOf(f) + 1];
+  assert.equal(at('-m'), 'M.bin');
+  assert.equal(at('-l'), 'th');
+  assert.equal(at('-bs'), '5');
+  assert.equal(at('--port'), '1234');
+  assert.equal(at('--host'), '127.0.0.1');
+  assert.ok(!a.includes('-ac') && !a.includes('--audio-ctx'), 'no audio-context trim');
+  // Found live: with timestamp tokens on, OpenThai writes English as Thai letters (en 19% vs 2%).
+  assert.ok(a.includes('-nt'), 'no timestamp tokens');
+  assert.ok(!a.includes('-nfa') && !a.includes('--no-flash-attn'), 'flash attention stays on');
+  assert.ok(!a.includes('--vad'), 'no VAD without a VAD model');
+  const v = serverArgs({ model: 'M.bin', port: 1, vadModel: 'V.bin' });
+  assert.ok(v.includes('--vad'));
+  assert.equal(v[v.indexOf('-vm') + 1], 'V.bin');
+});
+test('parseOpenThaiOutput: text trimmed, segments become timed lines', () => {
+  const r = parseOpenThaiOutput({ text: ' a b\n', segments: [{ start: 0, end: 1.5, text: ' a' }, { start: 2, end: 3.25, text: ' b' }, { start: 4, end: 5, text: '  ' }] });
+  assert.equal(r.text, 'a b');
+  assert.deepEqual(r.words, [{ startMs: 0, endMs: 1500, text: 'a' }, { startMs: 2000, endMs: 3250, text: 'b' }]);
+  assert.deepEqual(parseOpenThaiOutput({}), { text: '', words: [] });
+  // The server run with -nt sends segments without timings: text only, no fake timed lines.
+  const untimed = parseOpenThaiOutput({ text: ' a b', segments: [{ text: ' a b' }] });
+  assert.deepEqual(untimed, { text: 'a b', words: [] });
+  assert.deepEqual(parseOpenThaiOutput({ text: 'x', segments: [{ start: null, end: null, text: 'x' }] }).words, []);
+});
 (async () => {
   // --- engine manager: lazy engines, per-call choice, Whisper fallback ---
   const { createEngineManager } = require('../src/main/engines/manager');
@@ -214,22 +275,24 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
     e.start = async () => { e.started++; };
     return e;
   };
-  const rig = ({ mode = 'en', installed = { parakeet: true, qwen: true }, parakeet, qwen, whisper }) => {
+  const rig = ({ mode = 'en', installed = { parakeet: true, qwen: true }, parakeet, qwen, whisper, openthai }) => {
     const state = { mode, installed: { ...installed }, logs: [], toasts: [], made: [] };
     const engines = {
       parakeet: parakeet || fake('parakeet', { ok: true, text: 'p', words: [] }),
       qwen: qwen || fake('qwen', { ok: true, text: 'q' }),
       whisper: whisper || fake('whisper', { ok: true, text: 'w' }),
+      openthai: openthai || fake('openthai', { ok: true, text: 'o' }),
     };
     const mgr = createEngineManager({
       getSettings: () => ({ languageMode: state.mode }),
-      setup: { installed: () => state.installed, paths: () => ({ parakeetDir: 'P', qwenModel: 'M', qwenMmproj: 'J', llamaDir: 'L' }) },
+      setup: { installed: () => state.installed, paths: () => ({ parakeetDir: 'P', qwenModel: 'M', qwenMmproj: 'J', llamaDir: 'L', openthaiModel: 'OM', whisperBinDir: 'WB' }) },
       log: (...a) => state.logs.push(a.join(' ')),
       notify: (msg) => state.toasts.push(msg),
       logPath: 'llama.log',
       factories: {
         parakeet: (dir) => { state.made.push(['parakeet', dir]); return engines.parakeet; },
         qwen: (opts) => { state.made.push(['qwen', opts]); return engines.qwen; },
+        openthai: (opts) => { state.made.push(['openthai', opts]); return engines.openthai; },
         whisper: () => { state.made.push(['whisper']); return engines.whisper; },
       },
     });
@@ -279,6 +342,33 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
     const q = state.made.find((m) => m[0] === 'qwen')[1];
     assert.deepEqual([q.runtimeDir, q.model, q.mmproj, q.logPath], ['L', 'M', 'J', 'llama.log']);
     assert.equal(engines.qwen.started, 1);
+  });
+  await mgrTest('manager: Thai modes use a started OpenThai with the managed paths and never create Qwen', async () => {
+    for (const m of ['th', 'th-en']) {
+      const { state, engines, mgr } = rig({ mode: m, installed: { parakeet: true, qwen: true, openthai: true } });
+      const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+      assert.equal(r.engine, 'openthai');
+      const o = state.made.find((x) => x[0] === 'openthai')[1];
+      assert.deepEqual([o.binDir, o.model, o.logPath], ['WB', 'OM', 'whisper-server.log']);
+      assert.equal(engines.openthai.started, 1);
+      assert.equal(state.made.some((x) => x[0] === 'qwen'), false);
+      assert.equal(engines.openthai.calls[0].forceLanguage, undefined, 'no forced language: the server is fixed to Thai');
+    }
+  });
+  await mgrTest('manager: a failed OpenThai call falls back to Whisper, announced once', async () => {
+    const { state, mgr } = rig({ mode: 'th-en', installed: { parakeet: true, openthai: true }, openthai: fake('openthai', { ok: false, error: 'down' }) });
+    const r = await mgr.currentEngine().transcribe({ wavPath: 'a.wav', durationSeconds: 2 });
+    assert.equal(r.engine, 'whisper');
+    assert.equal(state.toasts.length, 1);
+    assert.match(state.toasts[0], /Thai model failed/);
+  });
+  await mgrTest('manager: warm(openthai) starts it; warm does nothing when it is not installed', async () => {
+    const a = rig({ mode: 'th', installed: { parakeet: true, openthai: true } });
+    a.mgr.warm('openthai');
+    assert.equal(a.engines.openthai.started, 1);
+    const b = rig({ mode: 'th', installed: { parakeet: true, openthai: false } });
+    b.mgr.warm('openthai');
+    assert.deepEqual(b.state.made, []);
   });
   await mgrTest('manager: the engine is chosen on every call, so a mode switch applies to the next one', async () => {
     const { state, mgr } = rig({});
@@ -395,12 +485,12 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
 
   // --- language controller: the switch, the download and its failure ---
   const { createLanguageController } = require('../src/main/engines/language');
-  const langRig = ({ mode = 'en', qwen = false, total = 1000 } = {}) => {
-    const s = { mode, qwen, saved: [], toasts: [], events: [], calls: [], installs: [], changes: 0, t: 0 };
+  const langRig = ({ mode = 'en', qwen = false, openthai = false, total = 1000 } = {}) => {
+    const s = { mode, qwen, openthai, saved: [], toasts: [], events: [], calls: [], installs: [], changes: 0, t: 0 };
     const ctl = createLanguageController({
       getMode: () => s.mode,
       saveMode: (m) => { s.mode = m; s.saved.push(m); },
-      installed: () => ({ parakeet: true, qwen: s.qwen }),
+      installed: () => ({ parakeet: true, qwen: s.qwen, openthai: s.openthai }),
       downloadTotal: () => total,
       startQwen: () => s.calls.push('start'),
       stopQwen: () => s.calls.push('stop'),
@@ -418,6 +508,15 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
     return { s, ctl };
   };
   const tick = () => new Promise((r) => setImmediate(r));
+  await mgrTest('language: with OpenThai installed, Thai mode needs no download and warms the Thai engine', async () => {
+    const { s, ctl } = langRig({ openthai: true });
+    ctl.set('th-en');
+    assert.deepEqual(s.calls, ['start']);
+    assert.equal(s.installs.length, 0, 'nothing to download');
+    assert.equal(ctl.state().installed, true);
+    assert.equal(ctl.state().downloading, null);
+  });
+
 
   await mgrTest('language: Thai on without Qwen saves the mode, downloads, toasts, and starts Qwen when done', async () => {
     const { s, ctl } = langRig();
@@ -927,6 +1026,137 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
     await eng.close();
     delete process.env.FAKE_LLAMA_COUNT;
     try { fs.unlinkSync(count); fs.unlinkSync(wav); } catch {}
+  }
+
+  // OpenThai against a fake whisper-server: shared start, one restart on a dead or failing server, no restart on 4xx, safe close.
+  {
+    const os = require('node:os');
+    const wav = path.join(os.tmpdir(), `yap-ot-${process.pid}.wav`);
+    fs.writeFileSync(wav, Buffer.alloc(100));
+    const count = path.join(os.tmpdir(), `yap-ot-count-${process.pid}.txt`);
+    const arglog = path.join(os.tmpdir(), `yap-ot-args-${process.pid}.txt`);
+    const spawns = () => { try { return fs.readFileSync(count, 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+    const logs = () => { try { return fs.readFileSync(arglog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+    const ENVS = ['FAKE_WHISPER_COUNT', 'FAKE_WHISPER_FAIL_FIRST', 'FAKE_WHISPER_MODE', 'FAKE_WHISPER_ARGLOG', 'FAKE_WHISPER_DELAY'];
+    const fresh = (env = {}) => {
+      for (const f of [count, arglog]) { try { fs.unlinkSync(f); } catch {} }
+      for (const k of ENVS) delete process.env[k];
+      Object.assign(process.env, { FAKE_WHISPER_COUNT: count, FAKE_WHISPER_ARGLOG: arglog }, env);
+    };
+    const mk = () => createOpenThaiEngine({
+      binDir: os.tmpdir(), model: 'unused.bin', logPath: path.join(os.tmpdir(), `yap-ot-${process.pid}.log`),
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'fake-whisper-server.js')],
+    });
+    const check = async (name, fn) => {
+      const eng = mk();
+      try { await fn(eng); console.log(`ok   ${name}`); }
+      catch (err) { failed++; console.log(`FAIL ${name}\n     `, err.message); }
+      await eng.close();
+    };
+
+    fresh();
+    await check('OpenThai: start is shared, the request is language th with no -ac, text and timed segments come back', async (eng) => {
+      const s1 = eng.start(); const s2 = eng.start();
+      assert.equal(s1, s2, 'concurrent start shares one promise');
+      await s1;
+      assert.equal(eng.running(), true);
+      const r = await eng.transcribe({ wavPath: wav, durationSeconds: 1, words: true });
+      assert.equal(r.ok, true, r.error);
+      assert.equal(r.text, 'สวัสดี hello');
+      assert.deepEqual(r.words, [{ startMs: 0, endMs: 1500, text: 'สวัสดี' }, { startMs: 2000, endMs: 3250, text: 'hello' }]);
+      assert.equal(typeof r.elapsedMs, 'number');
+      const [spawn, req] = logs();
+      assert.ok(!spawn.args.includes('-ac'), 'server started without -ac');
+      assert.equal(spawn.args[spawn.args.indexOf('-l') + 1], 'th');
+      assert.equal(spawn.args[spawn.args.indexOf('-bs') + 1], '5');
+      assert.equal(req.url, '/inference');
+      assert.equal(req.fields.language, 'th');
+      assert.equal(req.fields.response_format, 'verbose_json');
+      assert.equal(req.fields.file, '<100 bytes>');
+      assert.ok(!('audio_ctx' in req.fields), 'request carries no audio context');
+      assert.equal(spawns(), 1);
+    });
+
+    fresh();
+    await check('OpenThai: a killed server is restarted once, concurrent callers share the restart', async (eng) => {
+      await eng.start();
+      const pid1 = eng.pid();
+      process.kill(pid1);
+      await new Promise((r) => setTimeout(r, 300));
+      const rs = await Promise.all([eng.transcribe({ wavPath: wav }), eng.transcribe({ wavPath: wav })]);
+      for (const r of rs) assert.equal(r.ok, true, r.error);
+      assert.notEqual(eng.pid(), pid1, 'restarted');
+      assert.equal(spawns(), 2, 'exactly one restart');
+    });
+
+    for (const mode of ['500', 'drop']) {
+      fresh({ FAKE_WHISPER_FAIL_FIRST: '1', FAKE_WHISPER_MODE: mode });
+      await check(`OpenThai: ${mode === '500' ? '5xx answer' : 'dropped connection'} restarts once and retries`, async (eng) => {
+        await eng.start();
+        const r = await eng.transcribe({ wavPath: wav });
+        assert.equal(r.ok, true, r.error);
+        assert.equal(spawns(), 2, 'exactly one restart');
+      });
+    }
+
+    fresh({ FAKE_WHISPER_FAIL_FIRST: '1', FAKE_WHISPER_MODE: '400' });
+    await check('OpenThai: a 4xx is the request\'s fault: reported, server kept', async (eng) => {
+      await eng.start();
+      const pid = eng.pid();
+      const r = await eng.transcribe({ wavPath: wav });
+      assert.equal(r.ok, false);
+      assert.match(r.error, /400/);
+      assert.equal(eng.pid(), pid, 'same server');
+      assert.equal(spawns(), 1, 'no restart');
+    });
+
+    fresh();
+    await check('OpenThai: an unreadable wav fails without touching the server', async (eng) => {
+      const r = await eng.transcribe({ wavPath: 'C:/nonexistent.wav' });
+      assert.equal(r.ok, false);
+      assert.equal(spawns(), 0);
+    });
+
+    fresh();
+    await check('OpenThai: close is idempotent, kills only its child, and later calls answer closed', async (eng) => {
+      await eng.start();
+      const pid = eng.pid();
+      await eng.close(); await eng.close();
+      assert.equal(eng.running(), false);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.throws(() => process.kill(pid, 0), 'child is gone');
+      const r = await eng.transcribe({ wavPath: wav });
+      assert.deepEqual([r.ok, r.closed], [false, true]);
+    });
+
+    fresh({ FAKE_WHISPER_DELAY: '600' });
+    await check('OpenThai: closed mid-request answers ok:false with closed:true, not a restart', async (eng) => {
+      await eng.start();
+      const p = eng.transcribe({ wavPath: wav });
+      await new Promise((r) => setTimeout(r, 150));
+      await eng.close();
+      const r = await p;
+      assert.deepEqual([r.ok, r.closed], [false, true]);
+      assert.equal(spawns(), 1, 'no restart after close');
+    });
+
+    // A server that exits during startup fails fast with the log tail.
+    fresh();
+    const dud = createOpenThaiEngine({
+      binDir: os.tmpdir(), model: 'x', logPath: path.join(os.tmpdir(), `yap-ot-${process.pid}.log`),
+      serverCommand: [process.execPath, path.join(__dirname, 'fixtures', 'dying-llama-server.js')],
+    });
+    try {
+      const t0 = Date.now();
+      const r = await dud.transcribe({ wavPath: wav });
+      assert.equal(r.ok, false);
+      assert.match(r.error, /boom: bad model/);
+      assert.ok(Date.now() - t0 < 15000, 'failed fast');
+      console.log('ok   OpenThai server that dies at startup fails fast with the log tail');
+    } catch (err) { failed++; console.log('FAIL OpenThai startup death\n     ', err.message); }
+    await dud.close();
+    for (const k of ENVS) delete process.env[k];
+    for (const f of [wav, count, arglog, path.join(os.tmpdir(), `yap-ot-${process.pid}.log`)]) { try { fs.unlinkSync(f); } catch {} }
   }
 
   const pDir = process.env.YAPANESE_PARAKEET_DIR;

@@ -45,11 +45,13 @@ const setup = require('../src/main/setup');
       assert.equal(p.qwenModel, path.join(tmp, 'yap', 'models', 'qwen3-asr-1.7b', 'Qwen3-ASR-1.7B-Q8_0.gguf'));
       assert.equal(p.qwenMmproj, path.join(tmp, 'yap', 'models', 'qwen3-asr-1.7b', 'mmproj-Qwen3-ASR-1.7B-Q8_0.gguf'));
       assert.equal(p.llamaDir, path.join(tmp, 'yap', 'llama'));
+      assert.equal(p.openthaiModel, path.join(tmp, 'yap', 'models', 'openthai21', 'openthai21-q5_0.bin'));
+      assert.equal(p.whisperBinDir, path.join(tmp, 'yap', 'bin'));
       assert.equal(fs.existsSync(path.join(tmp, 'yap')), false);
     });
 
     await test('installed() is false for an empty models dir', () => {
-      assert.deepEqual(setup.installed(), { parakeet: false, qwen: false });
+      assert.deepEqual(setup.installed(), { parakeet: false, qwen: false, openthai: false });
     });
 
     await test('parakeet is installed once all four files have the declared sizes', () => {
@@ -74,6 +76,27 @@ const setup = require('../src/main/setup');
       assert.equal(setup.installed().qwen, true);
       fs.rmSync(path.join(dir, m.files[1].name));
       assert.equal(setup.installed().qwen, false, 'missing mmproj');
+    });
+
+    await test('openthai needs its ggml at the declared size and whisper-server.exe in bin', () => {
+      const m = setup.MODELS.openthai;
+      assert.equal(m.files[0].bytes, 574041195);
+      assert.match(m.files[0].sha256, /^a57070776024fcb4/);
+      assert.equal(m.url, undefined, 'no download source: never auto-fetched');
+      const file = path.join(setup.paths().openthaiModel);
+      stub(file, m.files[0].bytes);
+      assert.equal(setup.installed().openthai, false, 'no server binary yet');
+      stub(path.join(setup.paths().whisperBinDir, 'whisper-server.exe'), 10);
+      assert.equal(setup.installed().openthai, true);
+      stub(file, m.files[0].bytes + 1);
+      assert.equal(setup.installed().openthai, false, 'wrong size');
+      fs.rmSync(file);
+    });
+
+    await test('install() never tries to fetch OpenThai, even when asked for', async () => {
+      const steps = [];
+      const r = await setup.install({ extras: ['openthai'] }, { onProgress: (p) => steps.push(p.id) }).catch((e) => ({ ok: false, error: e.message }));
+      assert.ok(!steps.includes('openthai'), 'no openthai step');
     });
 
     await test('runtime assets: cuda zips for NVIDIA, cpu zip otherwise', async () => {

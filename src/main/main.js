@@ -12,7 +12,7 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
-const { MODES } = require('./engines');
+const { MODES, pickEngine } = require('./engines');
 const { deliverNotice } = require('./engines/notice');
 const { rotateLog } = require('./engines/qwen');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
@@ -1412,8 +1412,12 @@ function language() {
       saveMode: (mode) => store.updateSettings({ languageMode: mode }),
       installed: () => setup.installed(),
       downloadTotal: qwenDownloadBytes,
-      startQwen: () => engines().warm('qwen'),
-      stopQwen: () => engines().release('qwen'),
+      // The Thai engine for the current mode: OpenThai when installed, else Qwen.
+      startQwen: () => {
+        const id = pickEngine({ languageMode: languageMode(), installed: setup.installed() });
+        if (id === 'openthai' || id === 'qwen') engines().warm(id);
+      },
+      stopQwen: () => Promise.all([engines().release('qwen'), engines().release('openthai')]),
       warmEnglish: () => engines().warm(), // back from Thai: bring Parakeet up before the first dictation
       // A Thai download waits for the slot (e.g. a background Parakeet
       // download) rather than failing the user's switch.

@@ -36,7 +36,7 @@ function createLanguageController({
 
   const mode = () => (MODES.includes(getMode()) ? getMode() : 'en');
   const thai = () => mode() !== 'en';
-  const ready = () => !!(installed() || {}).qwen;
+  const ready = () => { const i = installed() || {}; return !!(i.qwen || i.openthai); };
 
   function state() {
     return { mode: mode(), installed: ready(), downloading: downloading ? { ...downloading } : null, error };

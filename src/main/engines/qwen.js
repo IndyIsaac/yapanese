@@ -260,4 +260,4 @@ function createQwenEngine({
   return { id: 'qwen', transcribe, close, start, running, pid: () => (srv ? srv.child.pid : null) };
 }
 
-module.exports = { createQwenEngine, parseQwenOutput, rotateLog };
+module.exports = { createQwenEngine, parseQwenOutput, rotateLog, freePort, httpJson };

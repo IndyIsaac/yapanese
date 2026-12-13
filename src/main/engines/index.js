@@ -6,14 +6,16 @@
  * mapping lives (swap an engine here and nowhere else).
  *
  *   en    -> Parakeet when installed
- *   th    -> Qwen3-ASR when installed, with the language forced to Thai
- *   th-en -> Qwen3-ASR when installed, language left to the model (Thai and
- *            English mixed in one sentence)
+ *   th, th-en -> OpenThai (whisper-server, language fixed to Thai, writes
+ *            English as English) when installed, else Qwen3-ASR when installed
+ *            (forced to Thai for 'th', left to detect for 'th-en')
  *   anything else, or the engine missing -> Whisper, which is always the fallback
+ *
+ * With OpenThai installed Qwen is never started.
  */
 function pickEngine({ languageMode, installed } = {}) {
   const has = installed || {};
-  if (languageMode === 'th' || languageMode === 'th-en') return has.qwen ? 'qwen' : 'whisper';
+  if (languageMode === 'th' || languageMode === 'th-en') return has.openthai ? 'openthai' : has.qwen ? 'qwen' : 'whisper';
   return has.parakeet ? 'parakeet' : 'whisper';
 }
 
@@ -42,7 +44,7 @@ function nextModeState(current, requested, installed, { downloading = false } = 
   const from = norm(current);
   const mode = MODES.includes(requested) ? requested : from;
   const out = { mode, engine: pickEngine({ languageMode: mode, installed: has }), download: null };
-  if (mode !== 'en' && !has.qwen && !downloading) out.download = 'qwen';
+  if (mode !== 'en' && !has.qwen && !has.openthai && !downloading) out.download = 'qwen';
   if (from !== 'en' && mode === 'en') out.stopQwen = true;
   return out;
 }

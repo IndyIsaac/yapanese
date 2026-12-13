@@ -135,6 +135,26 @@ MODELS.qwen = {
 };
 MODELS.qwen.bytes = MODELS.qwen.files.reduce((n, f) => n + f.bytes, 0);
 
+/**
+ * OpenThai2.1 (iApp's Thai Whisper fine-tune), ggml q5_0, served by
+ * whisper-server.exe. Installed by hand on this PC only: there is no download
+ * source yet, so it has no `url`/`repo`, is flagged `local`, and install()
+ * skips it. installed().openthai needs the model here AND whisper-server.exe
+ * in the whisper bin folder.
+ */
+MODELS.openthai = {
+  id: 'openthai',
+  label: 'OpenThai Thai model',
+  note: 'OpenThai2.1 (q5_0), run through whisper-server. Thai and mixed Thai/English. Placed by hand; no download yet.',
+  dir: 'openthai21',
+  local: true,
+  files: [
+    { name: 'openthai21-q5_0.bin', bytes: 574041195, sha256: 'a57070776024fcb44f0c74dada367f78ca52fa23b1b7f3ba7e53efef867226b7' },
+  ],
+  required: false,
+};
+MODELS.openthai.bytes = MODELS.openthai.files.reduce((n, f) => n + f.bytes, 0);
+
 /** llama.cpp, for Qwen. Pinned like everything else; digests are the GitHub
  *  release API's per-asset `digest`. CUDA needs the cudart zip too, unpacked
  *  into the same folder. */
@@ -163,6 +183,7 @@ async function runtimeAssets(gpu) {
 
 const yapDir = () => path.join(whisper.modelsDir(), '..');
 const llamaDir = () => path.join(yapDir(), 'llama');
+const whisperBinDir = () => path.join(yapDir(), 'bin');
 const llamaServer = () => path.join(llamaDir(), 'llama-server.exe');
 
 const modelUrl = (model, file = model.file) =>
@@ -176,6 +197,9 @@ function paths() {
     qwenModel: path.join(models, MODELS.qwen.dir, MODELS.qwen.files[0].name),
     qwenMmproj: path.join(models, MODELS.qwen.dir, MODELS.qwen.files[1].name),
     llamaDir: llamaDir(),
+    openthaiModel: path.join(models, MODELS.openthai.dir, MODELS.openthai.files[0].name),
+    whisperBinDir: whisperBinDir(),
+    vadModel: path.join(models, whisper.VAD_MODEL),
   };
 }
 
@@ -190,6 +214,7 @@ function installed() {
   return {
     parakeet: folderInstalled(MODELS.parakeet),
     qwen: folderInstalled(MODELS.qwen) && fs.existsSync(llamaServer()),
+    openthai: folderInstalled(MODELS.openthai) && fs.existsSync(path.join(whisperBinDir(), 'whisper-server.exe')),
   };
 }
 
@@ -471,6 +496,7 @@ async function install({ engine = null, extras = [] } = {}, { onProgress, signal
     });
   }
   for (const model of Object.values(MODELS)) {
+    if (model.local) continue;   // placed by hand, nothing to fetch
     if (!model.required && !extras.includes(model.id)) continue;
     if (model.files ? folderInstalled(model) : isInstalled(model, modelPath(model))) continue;
     steps.push({
