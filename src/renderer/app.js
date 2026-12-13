@@ -278,7 +278,7 @@ function renderLanguage(st) {
   line.hidden = !(dl || (st.error && st.mode !== 'en'));
   line.textContent = dl
     ? `Downloading the Thai model: ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}% (${mb(dl.received)} of ${mb(dl.total)}). The standard model is used until it finishes.`
-    : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH off and on again to retry.` : '';
+    : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH to try the download again.` : '';
 }
 for (const b of el('language').querySelectorAll('button')) {
   b.addEventListener('click', async () => renderLanguage(await api.toggleLanguage(b.dataset.lang)));

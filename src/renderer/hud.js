@@ -543,12 +543,12 @@ function endDrag(pointerId) {
 // Its pointer events stop here so pressing it neither starts a drag nor, on
 // release, counts as a click on the pill (which opens the history).
 const langBadge = document.getElementById('lang');
-const BADGE = { en: 'EN', th: 'TH', 'th-en': 'EN+TH' };
+// Both languages is 'E+T': 'EN+TH' is 32 px wide and clips in the 21 px the resting pill leaves the badge.
+const BADGE = { en: 'EN', th: 'TH', 'th-en': 'E+T' };
 const BADGE_NAME = { en: 'English', th: 'Thai', 'th-en': 'Thai + English (mixed)' };
 function applyLanguage(st) {
   const mode = BADGE[st.mode] ? st.mode : 'en';
   langBadge.textContent = BADGE[mode];
-  langBadge.classList.toggle('long', mode === 'th-en');   // 5 characters: smaller type, same pill width
   const dl = st.downloading;
   langBadge.title = `Language: ${BADGE_NAME[mode]}${dl && mode !== 'en' ? ' (downloading the Thai model, standard model for now)' : ''}. Click to switch.`;
 }

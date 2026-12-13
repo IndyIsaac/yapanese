@@ -129,7 +129,11 @@ function createLanguageController({
   }
 
   /** One EN / TH chip clicked. */
-  function toggle(which) { return set(toggleMode(mode(), which)); }
+  function toggle(which) {
+    // After a failed Thai download, clicking TH is the retry (whatever the mode), not a switch.
+    if (which === 'th' && error && !downloading && mode() !== 'en') return set(mode());
+    return set(toggleMode(mode(), which));
+  }
   /** The HUD badge clicked. */
   function cycle() { return set(cycleMode(mode())); }
 

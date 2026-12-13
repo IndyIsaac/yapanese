@@ -596,6 +596,17 @@ test('cycleMode: EN -> TH -> EN+TH -> EN', () => {
     ctl.cycle(); assert.equal(ctl.state().mode, 'en');
     assert.deepEqual(s.saved, ['th-en', 'th', 'th-en', 'en']);
   });
+  await mgrTest('language: clicking TH after a failed Thai download retries it in every Thai mode instead of switching', async () => {
+    for (const mode of ['th', 'th-en']) {
+      const { s, ctl } = langRig({ mode });
+      ctl.set(mode);
+      s.installs[0].resolve({ ok: false, error: 'network down' });
+      await tick();
+      ctl.toggle('th');
+      assert.equal(s.installs.length, 2, 'retried');
+      assert.equal(ctl.state().mode, mode, 'mode kept');
+    }
+  });
   await mgrTest('language: an invalid mode is ignored', async () => {
     const { s, ctl } = langRig();
     ctl.set('fr');
