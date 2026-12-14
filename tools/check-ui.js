@@ -152,6 +152,89 @@ async function run() {
     hud.destroy();
   }
 
+  // ---- Meetings view, against the stub's two sample days.
+  const [mtSync, mtCall] = Object.values(fixture.meetingDays).sort((a, b) => b.date.localeCompare(a.date))[0].meetings.map((m) => m.file);
+  const mt = await open(940, 660, 'light');
+  const settle = () => new Promise((r) => setTimeout(r, 200));
+  const tab = await js(mt, `(() => {
+    const names = [...document.querySelectorAll('.nav button')].map((b) => b.dataset.view);
+    const b = document.querySelector('.nav button[data-view="meetings"]');
+    if (b) b.click();
+    return { names, on: !!document.querySelector('#view-meetings.on') };
+  })()`);
+  check('meetings: the tab sits between All and Settings and opens the view',
+    tab.on && tab.names.indexOf('meetings') === tab.names.indexOf('all') + 1 && tab.names.indexOf('settings') === tab.names.indexOf('meetings') + 1, JSON.stringify(tab));
+  await settle();
+  const lanes = await js(mt, `[...document.querySelectorAll('#mt-lanes .lane')].map((l) => l.dataset.voice)`);
+  check('meetings: one lane per voice, Me first, then in order of first speaking', JSON.stringify(lanes) === JSON.stringify(['Me', 'Speaker 2', 'Speaker 3', 'Speaker 4']), JSON.stringify(lanes));
+  const clipKinds = await js(mt, `(() => {
+    const kept = document.querySelector('.clip[data-file="${mtSync}"]');
+    const flat = document.querySelector('.clip[data-file="${mtCall}"]');
+    return { keptBars: kept ? kept.querySelectorAll('i').length : -1, keptFlat: kept ? kept.classList.contains('flat') : null,
+             flat: flat ? flat.classList.contains('flat') : null, flatBars: flat ? flat.querySelectorAll('i').length : -1 };
+  })()`);
+  check('meetings: a clip with kept audio draws bars, one without is a flat bar', clipKinds.keptBars > 0 && !clipKinds.keptFlat && clipKinds.flat && clipKinds.flatBars === 0, JSON.stringify(clipKinds));
+  const meColour = await js(mt, `(() => {
+    const rgb = (v) => { const p = document.createElement('span'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+    const clip = document.querySelector('.lane[data-voice="Me"] .clip');
+    const dot = document.querySelector('.lane[data-voice="Me"] .lane-dot');
+    return { clip: clip && getComputedStyle(clip).color, dot: dot && getComputedStyle(dot).backgroundColor, ink: rgb('var(--ink)'), thai: rgb('var(--thai)') };
+  })()`);
+  check('meetings: the Me lane is ink, never the Thai red', meColour.clip === meColour.ink && meColour.dot === meColour.ink && meColour.clip !== meColour.thai, JSON.stringify(meColour));
+  const voices = await js(mt, `(() => {
+    const rgb = (v) => { const p = document.createElement('span'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+    return { lanes: [...document.querySelectorAll('#mt-lanes .lane-dot')].map((d) => getComputedStyle(d).backgroundColor), thai: rgb('var(--thai)') };
+  })()`);
+  check('meetings: every voice has its own colour and none is red', new Set(voices.lanes).size === voices.lanes.length && !voices.lanes.includes(voices.thai), JSON.stringify(voices));
+  const picked = await js(mt, `(() => {
+    const first = document.getElementById('mt-title').textContent;
+    const firstNote = document.getElementById('mt-audio').textContent.trim();
+    const playHidden = document.getElementById('mt-play').hidden;
+    document.querySelector('.band[data-file="${mtSync}"]').click();
+    return { first, firstNote, playHidden, then: document.getElementById('mt-title').textContent,
+             note: document.getElementById('mt-audio').textContent.trim(), play: document.getElementById('mt-play').hidden,
+             sel: document.querySelector('.band.on')?.dataset.file, rows: document.querySelectorAll('#mt-lines .mt-line').length };
+  })()`);
+  check('meetings: the latest meeting is selected first', picked.first === 'Meeting at 14:30', JSON.stringify(picked));
+  check('meetings: without kept audio the note is verbatim and there is no play button',
+    picked.firstNote === 'Turn on Keep recordings in Settings to see and play the audio.' && picked.playHidden, JSON.stringify(picked));
+  check('meetings: clicking a meeting band selects it and shows its transcript',
+    picked.then === 'Meeting at 10:00' && picked.sel === mtSync && picked.rows === 12 && picked.note === 'Audio kept' && !picked.play, JSON.stringify(picked));
+  const thaiLine = await js(mt, `!!document.querySelector('#mt-lines .mt-line .th')`);
+  check('meetings: Thai in the transcript is marked', thaiLine);
+  const days = await js(mt, `(() => {
+    const next = document.getElementById('mt-next').disabled;
+    document.getElementById('mt-prev').click();
+    return next;
+  })()`);
+  await settle();
+  const emptyDay = await js(mt, `(() => {
+    const e = document.getElementById('mt-empty');
+    return { nextDisabledOnNewest: ${days}, text: e && !e.hidden ? e.textContent.trim() : null,
+             lanes: [...document.querySelectorAll('#mt-lanes .lane')].map((l) => l.dataset.voice),
+             next: document.getElementById('mt-next').disabled, side: document.getElementById('mt-side').hidden };
+  })()`);
+  check('meetings: the newest day has no next arrow', emptyDay.nextDisabledOnNewest === true, JSON.stringify(emptyDay));
+  check('meetings: a day with only dictations shows Me alone and a quiet empty state',
+    emptyDay.text === 'No meetings this day.' && JSON.stringify(emptyDay.lanes) === '["Me"]' && emptyDay.next === false && emptyDay.side, JSON.stringify(emptyDay));
+  mt.destroy();
+
+  const mtNarrow = await open(720, 480, 'dark');
+  await js(mtNarrow, "showView('meetings')");
+  await settle();
+  const stack = await js(mtNarrow, `(() => {
+    const page = document.querySelector('.mt-page').getBoundingClientRect();
+    const side = document.getElementById('mt-side').getBoundingClientRect();
+    const share = document.querySelector('.share-bar i');
+    return { pageBottom: Math.round(page.bottom), sideTop: Math.round(side.top), sideW: Math.round(side.width),
+             fill: share ? Math.round(share.getBoundingClientRect().width) : -1, track: share ? Math.round(share.parentElement.getBoundingClientRect().width) : -1,
+             scrollW: document.querySelector('.meetings').scrollWidth, clientW: document.querySelector('.meetings').clientWidth };
+  })()`);
+  check('meetings: at 720 px the side panel moves below the transcript, nothing runs off the side',
+    stack.sideTop >= stack.pageBottom && stack.sideW > 300 && stack.scrollW <= stack.clientW, JSON.stringify(stack));
+  check('meetings: talk-share bars fill to their share', stack.fill > stack.track * 0.2, JSON.stringify(stack));
+  mtNarrow.destroy();
+
   const pal = await openPalette(false);
   const firstRow = await js(pal, `(() => { const r = document.querySelector('#results .row'); return { action: r.classList.contains('action'), sel: r.getAttribute('aria-selected') }; })()`);
   check('palette: with nothing typed, the first row is something you said, not an action', !firstRow.action && firstRow.sel === 'true', JSON.stringify(firstRow));

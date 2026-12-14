@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('yapanese', {
   getMeetingDay: (date) => ipcRenderer.invoke('meetings:day', date),
   getMeetingSegments: (file) => ipcRenderer.invoke('meetings:segments', file),
   getMeetingSegment: (file, segFile) => ipcRenderer.invoke('meetings:segment', file, segFile),
+  openMeeting: (file) => ipcRenderer.invoke('meetings:open', file),
 
   // palette (palette window only)
   getPaletteCorpus: () => ipcRenderer.invoke('palette:corpus'),

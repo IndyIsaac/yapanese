@@ -106,5 +106,11 @@ assert.deepStrictEqual(D.segments(meetingsDir, A).map((s) => [s.side, s.offsetMs
 ]);
 assert.deepStrictEqual(D.segments(meetingsDir, B), []);
 
+// Opening a transcript: only a meeting file that exists in the meetings folder.
+assert.strictEqual(D.meetingPath(meetingsDir, A), path.join(meetingsDir, A));
+assert.strictEqual(D.meetingPath(meetingsDir, '..\\' + A), null);
+assert.strictEqual(D.meetingPath(meetingsDir, '2026-12-01 0900 Meeting.txt'), null);
+assert.strictEqual(D.meetingPath(meetingsDir, 'notes.exe'), null);
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log('all passed');

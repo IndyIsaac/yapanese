@@ -979,6 +979,7 @@ function showView(name) {
   // Re-read on the way in: a component may have been installed by hand, or
   // by the install that ran the last time this view was open.
   if (name === 'setup' && !installing) refreshSetup();
+  if (name === 'meetings') window.Meetings.show();
 }
 
 // ------------------------------------------------------------------- boot
@@ -987,7 +988,11 @@ api.on('state', applyState);
 api.on('readiness', applyReadiness);
 api.on('navigate', showView);
 api.on('toast', ({ kind, message }) => toast(kind, message));
-api.on('history:changed', async () => { entries = await api.getHistory(); renderHistory(); });
+api.on('history:changed', async () => {
+  entries = await api.getHistory(); renderHistory();
+  // A meeting that just ended belongs on the Meetings timeline too.
+  if (currentView === 'meetings') window.Meetings.show();
+});
 
 /**
  * A recording recovered from an interrupted session. The notice leads

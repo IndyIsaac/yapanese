@@ -163,6 +163,13 @@ function isMeetingFile(file) {
   return typeof file === 'string' && baseName(file) === file && file !== '..' && / Meeting\.txt$/i.test(file);
 }
 
+/** A meeting transcript to open, only if it is a meeting file that exists there. */
+function meetingPath(meetingsDir, file) {
+  if (!isMeetingFile(file)) return null;
+  const p = path.join(meetingsDir, file);
+  return fs.existsSync(p) ? p : null;
+}
+
 /** The meeting's kept audio, in manifest order, for playback. */
 function segments(meetingsDir, file) {
   if (!isMeetingFile(file)) return [];
@@ -184,4 +191,4 @@ function segmentPath(meetingsDir, file, segFile) {
   return path.dirname(p) === dir ? p : null;
 }
 
-module.exports = { peaksOf, sideEnvelopes, recordingFor, loadDay, listDays, segments, segmentPath };
+module.exports = { peaksOf, sideEnvelopes, recordingFor, loadDay, listDays, meetingPath, segments, segmentPath };

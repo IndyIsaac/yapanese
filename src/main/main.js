@@ -679,6 +679,10 @@ ipcMain.handle('meetings:day', (_e, date) => {
   return meetingsData.loadDay({ date, meetingsDir: meetingsDir(), recordingsDir: keptRecordingsDir(), history: store.history() });
 });
 ipcMain.handle('meetings:segments', (_e, file) => meetingsData.segments(meetingsDir(), file));
+ipcMain.handle('meetings:open', (_e, file) => {
+  const p = meetingsData.meetingPath(meetingsDir(), file);
+  return p ? shell.openPath(p) : null;
+});
 ipcMain.handle('meetings:segment', async (_e, file, segFile) => {
   const p = meetingsData.segmentPath(meetingsDir(), file, segFile);
   if (!p) return null;

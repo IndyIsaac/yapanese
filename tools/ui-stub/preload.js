@@ -55,5 +55,11 @@ contextBridge.exposeInMainWorld('yapanese', {
   toggleLanguage: () => ok({ ...fx.language }),
   cycleLanguage: () => ok({ ...fx.language }),
 
+  getMeetingDays: () => ok(Object.keys(fx.meetingDays || {}).sort().reverse()),
+  getMeetingDay: (date) => ok((fx.meetingDays || {})[date] || { date, meetings: [], dictations: [] }),
+  getMeetingSegments: () => ok([]),
+  getMeetingSegment: () => ok(null),
+  openMeeting: () => ok(null),
+
   on: () => () => {},
 });
