@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   combo: 'ctrl+win',          // see hotkeys.js COMBOS
   autoPaste: true,
   launchAtLogin: false,
+  keepMeetingAudio: false,    // keep each meeting's audio beside its transcript, for replaying it
   autoDownloadUpdates: false, // off: a download waits for the user to ask
   speed: 'balanced',          // 'accurate' | 'balanced' | 'fast'
   vad: true,                  // discard non-speech before transcribing

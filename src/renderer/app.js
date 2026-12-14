@@ -240,6 +240,7 @@ function renderSettings() {
   el('vad').checked = settings.vad !== false;
   el('autopaste').checked = !!settings.autoPaste;
   el('autostart').checked = !!settings.launchAtLogin;
+  el('keep-meeting-audio').checked = !!settings.keepMeetingAudio;
   el('autoupdate').checked = !!settings.autoDownloadUpdates;
   el('indicator').checked = settings.showIndicator !== false;
   el('indicator-pos').textContent = settings.hudPosition
@@ -307,6 +308,9 @@ el('autopaste').addEventListener('change', async (e) => {
 });
 el('autostart').addEventListener('change', async (e) => {
   settings = await api.setSettings({ launchAtLogin: e.target.checked });
+});
+el('keep-meeting-audio').addEventListener('change', async (e) => {
+  settings = await api.setSettings({ keepMeetingAudio: e.target.checked });
 });
 el('autoupdate').addEventListener('change', async (e) => {
   settings = await api.setSettings({ autoDownloadUpdates: e.target.checked });

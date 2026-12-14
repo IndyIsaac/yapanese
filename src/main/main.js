@@ -792,6 +792,7 @@ function startMeeting() {
   ensureVoices();
   const session = meetingModule.createSession({
     outDir: meetingsDir(),
+    keepAudio: !!store.settings().keepMeetingAudio,
     tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
     log,
     onLines: (lines) => {
@@ -852,7 +853,7 @@ async function finishMeeting() {
   const result = await m.session.finish();
   const durationMs = Date.now() - m.session.startedAt.getTime();
   log('meeting: finished —', result.lineCount, 'lines,', result.segments, 'segments,',
-      result.failures, 'failed ->', result.filePath);
+      result.failures, 'failed ->', result.filePath, result.audioDir ? `(audio kept in ${result.audioDir})` : '');
 
   // Nothing said: no file, and the panel goes back to "off" rather than
   // claiming something was saved.

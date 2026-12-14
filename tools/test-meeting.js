@@ -194,6 +194,37 @@ await testAsync('session reports each segment\'s new lines, shifted and tagged',
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+await testAsync('keepAudio saves every segment and quiet stretch beside the transcript, with a manifest to replay it', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-keep-'));
+  const make = (keepAudio) => createSession({
+    outDir: path.join(tmp, keepAudio ? 'on' : 'off'), tempDir: path.join(tmp, 'seg'),
+    now: () => new Date(2026, 10, 19, 10, 0),
+    transcribeSegment: async () => ({ ok: true, text: '[00:00:01.000 --> 00:00:02.000]   Hello.' }),
+    keepAudio,
+  });
+  const on = make(true);
+  await on.addSegment({ speaker: 'Them', offsetMs: 10000, pcm: Buffer.alloc(3200, 1), sampleRate: 16000 });
+  on.addLevels({ speaker: 'Me', offsetMs: 12000, pcm: Buffer.alloc(1600, 2), sampleRate: 16000 });
+  await on.addSegment({ speaker: 'Me', offsetMs: 13000, pcm: Buffer.alloc(3200, 3), sampleRate: 16000 });
+  const res = await on.finish();
+  assert.equal(res.audioDir, res.filePath.replace(/\.txt$/, ' audio'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(res.audioDir, 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.segments.map((s) => [s.kind, s.speaker, s.offsetMs]),
+    [['segment', 'Them', 10000], ['levels', 'Me', 12000], ['segment', 'Me', 13000]]);
+  assert.equal(manifest.sampleRate, 16000);
+  for (const s of manifest.segments) assert.ok(fs.statSync(path.join(res.audioDir, s.file)).size > 44, s.file);
+
+  const off = make(false);
+  await off.addSegment({ speaker: 'Them', offsetMs: 0, pcm: Buffer.alloc(3200), sampleRate: 16000 });
+  const resOff = await off.finish();
+  assert.equal(resOff.audioDir, null);
+  assert.deepEqual(fs.readdirSync(path.join(tmp, 'off')).filter((n) => !n.endsWith('.txt')), []);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 await testAsync('session labels different voices, carries short lines, and renames', async () => {
   const fs = require('node:fs');
   const os = require('node:os');

@@ -201,12 +201,32 @@ function createSession({
   // (Float32Array samples at 16 kHz) -> voiceprint, or null. Without it every
   // remote line is simply "Them".
   embedVoice = null,
+  // Opt-in (Settings ▸ Meetings): keep every piece of audio in "<name> audio/"
+  // beside the transcript, with a manifest, so tools/replay-meeting.js can run
+  // the meeting again through newer code.
+  keepAudio = false,
 }) {
   const startedAt = now();
   const title = meetingTitle(startedAt);
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(tempDir, { recursive: true });
   const filePath = path.join(outDir, meetingFileName(startedAt));
+  const audioDir = keepAudio ? filePath.replace(/\.txt$/, ' audio') : null;
+  const kept = { sampleRate: null, segments: [] };
+  /** Saves one piece of audio for replay; never stops the meeting if it fails. */
+  function keep(kind, { speaker, offsetMs, pcm, sampleRate }) {
+    if (!audioDir) return;
+    try {
+      fs.mkdirSync(audioDir, { recursive: true });
+      const file = `${String(kept.segments.length + 1).padStart(4, '0')}-${kind}-${speaker}-${offsetMs}.wav`;
+      fs.writeFileSync(path.join(audioDir, file), wavBuffer(pcm, sampleRate));
+      kept.sampleRate = sampleRate;
+      kept.segments.push({ kind, speaker, offsetMs, file });
+      fs.writeFileSync(path.join(audioDir, 'manifest.json'), JSON.stringify(kept, null, 1), 'utf8');
+    } catch (err) {
+      log('meeting: keeping audio failed —', err.message);
+    }
+  }
 
   const lines = [];
   // Loudness of each side, for telling speaker bleed from the person's voice.
@@ -306,6 +326,7 @@ function createSession({
     addLevels({ speaker, offsetMs, pcm, sampleRate }) {
       levels[speaker]?.add({ offsetMs, pcm, sampleRate });
       quietSegments++;
+      keep('levels', { speaker, offsetMs, pcm, sampleRate });
     },
 
     addSegment({ speaker, offsetMs, pcm, sampleRate }) {
@@ -314,6 +335,7 @@ function createSession({
       // On arrival, not after transcribing: a Me line is judged against all
       // the call audio received so far, whatever is still in the queue.
       levels[speaker]?.add({ offsetMs, pcm, sampleRate });
+      keep('segment', { speaker, offsetMs, pcm, sampleRate });
       queue = queue.then(async () => {
         try {
           fs.writeFileSync(wavPath, wavBuffer(pcm, sampleRate));
@@ -366,7 +388,7 @@ function createSession({
       if (bled) log(`meeting: lines removed as speaker echo (listed at the end of the transcript) at ${bledLines.map((l) => formatClock(l.startMs)).join(', ')}`);
       regroupVoices();
       write();
-      return { filePath, text: text(), lineCount: lines.length, segments, failures };
+      return { filePath, audioDir: kept.segments.length ? audioDir : null, text: text(), lineCount: lines.length, segments, failures };
     },
   };
 }
