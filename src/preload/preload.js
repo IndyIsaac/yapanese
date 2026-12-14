@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('yapanese', {
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
   openDataDir: () => ipcRenderer.invoke('open:dataDir'),
 
-  // hud chrome (HUD window only). The form is a name — 'rest' or 'active' —
+  // hud chrome (HUD window only). The form is a name — 'rest', 'active' or 'wide' —
   // and never a measurement: the window being resized to fit whatever the
   // renderer had drawn is what used to inflate it a pixel at a time on a
   // fractionally scaled display.

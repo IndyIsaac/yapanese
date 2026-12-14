@@ -59,67 +59,27 @@ let recordingStartedAt = 0;
  * A constant size removes the read-modify-write entirely: nothing ever asks
  * the window how big it is, so nothing can round it up.
  */
-// Two forms, two constants. Resting is a badge — a light and a microphone —
-// and it blooms into the full pill to record.
-//
-// The width changing again is deliberate, and it is safe for a reason worth
-// stating: the sizes below are *named constants the renderer selects between*,
-// never a measurement it reports. The old bug was a feedback loop — the
-// renderer measured itself, the window was set to that, and reading it back on
-// a fractionally scaled display returned a value one pixel larger, which was
-// then set again. Choosing between two fixed numbers cannot accumulate.
-const HUD_WIDTH = { rest: 68, active: 164 };
-const HUD_HEIGHT = 42;
+// The HUD's sizes are named, never measured: see hud-geometry.js.
+const hudGeometry = require('./hud-geometry');
+const { HUD_WIDTH, HUD_HEIGHT } = hudGeometry;
 
-/** How much wider the active form is on each side. The bloom is centred, so
- *  the badge's midpoint stays exactly where the user put it. */
-const HUD_GROW = (HUD_WIDTH.active - HUD_WIDTH.rest) / 2;
-
-/** rest | active — which form is on screen. */
+/** rest | active | wide — which form is on screen. */
 let hudForm = 'rest';
 
 /**
- * Where the resting badge's top-left is.
+ * Where the resting island's top-left is.
  *
- * This is the one stored position, and the active form is derived from it
+ * This is the one stored position, and the other forms are derived from it
  * rather than remembered separately. Growing and shrinking is therefore
- * exactly reversible: the pill always comes back to the same pixel, however
+ * exactly reversible: the island always comes back to the same pixel, however
  * many times it has been through the cycle.
  */
 let hudRest = null;
 
-/** Every reposition goes through here. Passing the size explicitly on each
- *  move is the fix — `setPosition` is the call that inflates. */
-function hudBoundsAt(x, y, form = hudForm) {
-  return { x, y, width: HUD_WIDTH[form], height: HUD_HEIGHT };
-}
-
-/** The window's left edge for a form, given where the resting badge sits. */
-function hudXFor(form, restX) {
-  return form === 'active' ? restX - HUD_GROW : restX;
-}
-
-/** The inverse: the resting badge's left edge, given a window in some form. */
-function hudRestXFrom(form, x) {
-  return form === 'active' ? x + HUD_GROW : x;
-}
-
-/**
- * Has the window actually grown, or is this just the rounding?
- *
- * `getBounds` reports the enclosing DIP rectangle, so at 150% it comes back a
- * couple of pixels larger than the size that was set — 164x42 reads as 166x44
- * — every time, and setting it again does not change that. Comparing for
- * equality would therefore find the window "inflated" forever. The rounding is
- * bounded by the scale factor; real inflation ran to +300px, so anything past
- * a few pixels is unambiguous.
- */
-const HUD_SIZE_SLACK = 6;
-
-function hudIsInflated(b, form = hudForm) {
-  return b.width > HUD_WIDTH[form] + HUD_SIZE_SLACK ||
-         b.height > HUD_HEIGHT + HUD_SIZE_SLACK;
-}
+const hudBoundsAt = (x, y, form = hudForm) => hudGeometry.boundsAt(x, y, form);
+const hudXFor = hudGeometry.xFor;
+const hudRestXFrom = hudGeometry.restXFrom;
+const hudIsInflated = (b, form = hudForm) => hudGeometry.isInflated(b, form);
 
 /**
  * Whether whisper.cpp and the models are actually present.
@@ -250,7 +210,7 @@ function hudPlace(form) {
     // drag keep steering; it will pick up the new width on its next tick. The
     // grab offset shifts with the bloom so the pill does not jump out of the
     // hand as it grows.
-    hudDrag.dx += form === 'active' ? HUD_GROW : -HUD_GROW;
+    hudDrag.dx += hudGeometry.grow(form) - hudGeometry.grow(hudDrag.form);
     hudDrag.form = form;
     hudForm = form;
     return;
@@ -1382,7 +1342,7 @@ ipcMain.on('hud:drag-end', () => {
  * drawn wider than the window holding it.
  */
 ipcMain.on('hud:form', (_e, form) => {
-  if (form !== 'rest' && form !== 'active') return;
+  if (!hudGeometry.FORMS.includes(form)) return;
   if (form === hudForm) return;
   hudPlace(form);
 });
