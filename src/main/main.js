@@ -59,67 +59,29 @@ let recordingStartedAt = 0;
  * A constant size removes the read-modify-write entirely: nothing ever asks
  * the window how big it is, so nothing can round it up.
  */
-// Two forms, two constants. Resting is a badge — a light and a microphone —
-// and it blooms into the full pill to record.
-//
-// The width changing again is deliberate, and it is safe for a reason worth
-// stating: the sizes below are *named constants the renderer selects between*,
-// never a measurement it reports. The old bug was a feedback loop — the
-// renderer measured itself, the window was set to that, and reading it back on
-// a fractionally scaled display returned a value one pixel larger, which was
-// then set again. Choosing between two fixed numbers cannot accumulate.
-const HUD_WIDTH = { rest: 68, active: 164 };
-const HUD_HEIGHT = 42;
+// The HUD's sizes are named, never measured: see hud-geometry.js.
+const hudGeometry = require('./hud-geometry');
+const { registerFirst, PALETTE_FALLBACKS } = require('./palette-shortcut');
+const PaletteLogic = require('../renderer/palette-logic');
+const { HUD_WIDTH, HUD_HEIGHT } = hudGeometry;
 
-/** How much wider the active form is on each side. The bloom is centred, so
- *  the badge's midpoint stays exactly where the user put it. */
-const HUD_GROW = (HUD_WIDTH.active - HUD_WIDTH.rest) / 2;
-
-/** rest | active — which form is on screen. */
+/** rest | active | wide — which form is on screen. */
 let hudForm = 'rest';
 
 /**
- * Where the resting badge's top-left is.
+ * Where the resting island's top-left is.
  *
- * This is the one stored position, and the active form is derived from it
+ * This is the one stored position, and the other forms are derived from it
  * rather than remembered separately. Growing and shrinking is therefore
- * exactly reversible: the pill always comes back to the same pixel, however
+ * exactly reversible: the island always comes back to the same pixel, however
  * many times it has been through the cycle.
  */
 let hudRest = null;
 
-/** Every reposition goes through here. Passing the size explicitly on each
- *  move is the fix — `setPosition` is the call that inflates. */
-function hudBoundsAt(x, y, form = hudForm) {
-  return { x, y, width: HUD_WIDTH[form], height: HUD_HEIGHT };
-}
-
-/** The window's left edge for a form, given where the resting badge sits. */
-function hudXFor(form, restX) {
-  return form === 'active' ? restX - HUD_GROW : restX;
-}
-
-/** The inverse: the resting badge's left edge, given a window in some form. */
-function hudRestXFrom(form, x) {
-  return form === 'active' ? x + HUD_GROW : x;
-}
-
-/**
- * Has the window actually grown, or is this just the rounding?
- *
- * `getBounds` reports the enclosing DIP rectangle, so at 150% it comes back a
- * couple of pixels larger than the size that was set — 164x42 reads as 166x44
- * — every time, and setting it again does not change that. Comparing for
- * equality would therefore find the window "inflated" forever. The rounding is
- * bounded by the scale factor; real inflation ran to +300px, so anything past
- * a few pixels is unambiguous.
- */
-const HUD_SIZE_SLACK = 6;
-
-function hudIsInflated(b, form = hudForm) {
-  return b.width > HUD_WIDTH[form] + HUD_SIZE_SLACK ||
-         b.height > HUD_HEIGHT + HUD_SIZE_SLACK;
-}
+const hudBoundsAt = (x, y, form = hudForm) => hudGeometry.boundsAt(x, y, form);
+const hudXFor = hudGeometry.xFor;
+const hudRestXFrom = hudGeometry.restXFrom;
+const hudIsInflated = (b, form = hudForm) => hudGeometry.isInflated(b, form);
 
 /**
  * Whether whisper.cpp and the models are actually present.
@@ -250,7 +212,7 @@ function hudPlace(form) {
     // drag keep steering; it will pick up the new width on its next tick. The
     // grab offset shifts with the bloom so the pill does not jump out of the
     // hand as it grows.
-    hudDrag.dx += form === 'active' ? HUD_GROW : -HUD_GROW;
+    hudDrag.dx += hudGeometry.grow(form) - hudGeometry.grow(hudDrag.form);
     hudDrag.form = form;
     hudForm = form;
     return;
@@ -585,6 +547,12 @@ function buildTrayMenu() {
       shell.openPath(meetingsDir());
     } },
     { type: 'separator' },
+    // Always here, so the palette is reachable even if every shortcut is taken.
+    {
+      label: 'Search everything you said',
+      ...(paletteShortcut ? { accelerator: paletteShortcut } : {}),
+      click: openPalette,
+    },
     { label: 'History', click: () => showMainWindow('history') },
     { label: 'Settings', click: () => showMainWindow('settings') },
     { type: 'separator' },
@@ -598,6 +566,109 @@ function buildTray() {
   updateTray();   // builds the menu for the current readiness
 }
 
+
+// --------------------------------------------------------------------- palette
+//
+// A small window that searches everything you said, opened from anywhere with
+// a global shortcut (Ctrl+Alt+Space by default). Created on first use and then
+// kept, hidden, so it opens instantly the next time.
+
+const PALETTE_SIZE = { width: 640, height: 420 };
+/** How many meeting files are searched, newest first. */
+const PALETTE_MEETINGS = 60;
+let palette = null;
+/** The combo actually registered, which may be a fallback, or null. */
+let paletteShortcut = null;
+
+function createPalette() {
+  palette = new BrowserWindow({
+    ...PALETTE_SIZE,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    // Windows 11 draws blurred glass behind the page; elsewhere the page's own
+    // dark ground shows instead.
+    backgroundMaterial: 'acrylic',
+    backgroundColor: '#00000000',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  palette.loadFile(path.join(__dirname, '..', 'renderer', 'palette.html'));
+  palette.on('blur', () => { log('palette: lost focus, hiding'); hidePalette(); });
+  palette.webContents.on('did-finish-load', () => log('palette: loaded'));
+  palette.webContents.on('did-fail-load', (_e, code, desc) => log('palette: FAILED TO LOAD', code, desc));
+  palette.on('closed', () => { palette = null; });
+  palette.webContents.on('render-process-gone', (_e, d) => log('palette: RENDERER GONE', d));
+}
+
+function openPalette() {
+  if (!palette || palette.isDestroyed()) createPalette();
+  // Centred on the display the pointer is on, with the size stated: never
+  // setPosition (see hud-geometry.js on why).
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  palette.setBounds({
+    x: Math.round(area.x + (area.width - PALETTE_SIZE.width) / 2),
+    y: Math.round(area.y + (area.height - PALETTE_SIZE.height) / 3),
+    ...PALETTE_SIZE,
+  });
+  const reveal = () => {
+    palette.show();
+    palette.focus();
+    palette.webContents.send('palette:show');
+    log('palette: open, focused =', palette.isFocused(), 'bounds =', JSON.stringify(palette.getBounds()), 'visible =', palette.isVisible(), 'opacity =', palette.getOpacity());
+  };
+  if (palette.webContents.isLoading()) palette.webContents.once('did-finish-load', reveal);
+  else reveal();
+}
+
+function hidePalette() {
+  if (palette && !palette.isDestroyed() && palette.isVisible()) palette.hide();
+}
+
+function registerPaletteShortcut() {
+  if (paletteShortcut) globalShortcut.unregister(paletteShortcut);
+  paletteShortcut = registerFirst(store.settings().paletteShortcut, PALETTE_FALLBACKS,
+    (combo) => globalShortcut.register(combo, openPalette));
+  log('palette shortcut', paletteShortcut || 'none: every choice is taken by another app');
+}
+
+/** Dictations and the newest meetings, for the palette to search. */
+async function paletteCorpus() {
+  const dir = meetingsDir();
+  let files = [];
+  try {
+    const names = (await fs.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith('.txt'));
+    const stats = await Promise.all(names.map((n) =>
+      fs.promises.stat(path.join(dir, n)).then((st) => ({ n, t: st.mtimeMs }), () => null)));
+    files = stats.filter(Boolean).sort((a, b) => b.t - a.t).slice(0, PALETTE_MEETINGS).map((x) => x.n);
+  } catch { /* no meetings folder yet */ }
+  const meetings = [];
+  for (const file of files) {
+    try {
+      const text = await fs.promises.readFile(path.join(dir, file), 'utf8');
+      meetings.push({ file, lines: PaletteLogic.parseMeeting(text, file) });
+    } catch { /* unreadable: skip it */ }
+  }
+  return { entries: store.history(), meetings, meetingOn: !!meeting };
+}
+
+ipcMain.handle('palette:corpus', () => paletteCorpus());
+ipcMain.handle('palette:copy', (_e, text) => { copyToClipboard(text); hidePalette(); return true; });
+ipcMain.handle('palette:action', (_e, id) => {
+  hidePalette();
+  if (id === 'meeting') toggleMeeting();
+  else if (id === 'settings') showMainWindow('settings');
+  return true;
+});
+ipcMain.handle('palette:hide', () => { hidePalette(); return true; });
 
 // ---------------------------------------------------------------- meeting mode
 
@@ -1141,7 +1212,10 @@ function announceRecovered(added) {
 
 // ---------------------------------------------------------------- ipc api
 
-ipcMain.handle('settings:get', () => store.settings());
+/** Settings, plus which palette combo is actually registered (a fallback, or
+ *  null when another app holds every choice), for the Settings note. */
+const settingsView = (s = store.settings()) => ({ ...s, paletteShortcutActive: paletteShortcut });
+ipcMain.handle('settings:get', () => settingsView());
 
 ipcMain.handle('settings:set', (_e, patch) => {
   // The mode changes through language:set, which also starts or stops the engine.
@@ -1165,7 +1239,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
     hudRest = defaultHudPosition(HUD_WIDTH.rest, HUD_HEIGHT);
     hudPlace(hudForm);
   }
-  return next;
+  if ('paletteShortcut' in patch) {
+    registerPaletteShortcut();
+    trayMenuReady = null;
+    updateTray();
+  }
+  return settingsView(next);
 });
 
 ipcMain.handle('history:get', () => store.history());
@@ -1382,7 +1461,7 @@ ipcMain.on('hud:drag-end', () => {
  * drawn wider than the window holding it.
  */
 ipcMain.on('hud:form', (_e, form) => {
-  if (form !== 'rest' && form !== 'active') return;
+  if (!hudGeometry.FORMS.includes(form)) return;
   if (form === hudForm) return;
   hudPlace(form);
 });
@@ -1646,6 +1725,9 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
 
     registerMeetingShortcut();
+    registerPaletteShortcut();
+    // Test affordance: opens the palette once, without touching the keyboard.
+    if (process.env.YAPANESE_PALETTE_SMOKE) setTimeout(openPalette, 3000);
     // Fetch the voiceprint model ahead of the first meeting rather than during it.
     setTimeout(() => { if (ready) ensureVoices(); }, 5000);
     trayMenuReady = null;   // rebuild so the menu shows the shortcut

@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('yapanese', {
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
   openDataDir: () => ipcRenderer.invoke('open:dataDir'),
 
-  // hud chrome (HUD window only). The form is a name — 'rest' or 'active' —
+  // hud chrome (HUD window only). The form is a name — 'rest', 'active' or 'wide' —
   // and never a measurement: the window being resized to fit whatever the
   // renderer had drawn is what used to inflate it a pixel at a time on a
   // fractionally scaled display.
@@ -71,9 +71,15 @@ contextBridge.exposeInMainWorld('yapanese', {
   toggleLanguage: (which) => ipcRenderer.invoke('language:toggle', which),
   cycleLanguage: () => ipcRenderer.invoke('language:cycle'),
 
+  // palette (palette window only)
+  getPaletteCorpus: () => ipcRenderer.invoke('palette:corpus'),
+  paletteCopy: (text) => ipcRenderer.invoke('palette:copy', text),
+  paletteAction: (id) => ipcRenderer.invoke('palette:action', id),
+  paletteHide: () => ipcRenderer.invoke('palette:hide'),
+
   // events
   on: (channel, handler) => {
-    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines', 'language:state', 'language:confirm'];
+    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines', 'language:state', 'language:confirm', 'palette:show'];
     if (!allowed.includes(channel)) return () => {};
     const wrapped = (_e, payload) => handler(payload);
     ipcRenderer.on(channel, wrapped);

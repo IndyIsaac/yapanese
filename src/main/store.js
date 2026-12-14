@@ -14,6 +14,7 @@ const historyFile = () => path.join(dir(), 'history.json');
 const DEFAULT_SETTINGS = {
   micDevice: null,            // null = first device ffmpeg reports
   combo: 'ctrl+win',          // see hotkeys.js COMBOS
+  paletteShortcut: 'Control+Alt+Space', // opens the palette; see palette-shortcut.js
   autoPaste: true,
   launchAtLogin: false,
   wordFixes: '',              // "heard = write" per line, applied to every transcript (wordfixes.js)
