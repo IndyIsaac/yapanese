@@ -189,6 +189,13 @@
             </div>
           </div>
           <div class="note" id="language-progress" hidden></div>
+          <div class="field stacked">
+            <div class="label">
+              <b>Word fixes</b>
+              <span>Words that keep coming out wrong. One per line: what it writes, then =, then what you want. Applies to dictation and meetings.</span>
+            </div>
+            <textarea id="word-fixes" spellcheck="false" aria-label="Word fixes" placeholder="สังโสม = แสงโสม&#10;sarahh = Sarah"></textarea>
+          </div>
         </div>
 
         <div class="group">
@@ -268,10 +275,10 @@
           </div>
           <div class="field">
             <div class="label">
-              <b>Keep meeting audio</b>
-              <span>Saves each meeting's sound next to its transcript so a bad one can be checked. About 4 MB a minute. Off by default.</span>
+              <b>Keep recordings</b>
+              <span>Saves the sound of meetings (next to the transcript) and dictations (Documents › Yapanese Recordings) so a bad one can be checked. About 2–4 MB a minute. Off by default.</span>
             </div>
-            <div class="control"><input class="switch" type="checkbox" id="keep-meeting-audio"></div>
+            <div class="control"><input class="switch" type="checkbox" id="keep-audio"></div>
           </div>
         </div>
 

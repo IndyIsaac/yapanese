@@ -12,6 +12,7 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
+const { parseWordFixes, applyWordFixes } = require('./wordfixes');
 const { MODES, pickEngine } = require('./engines');
 const { deliverNotice } = require('./engines/notice');
 const { rotateLog } = require('./engines/qwen');
@@ -792,7 +793,7 @@ function startMeeting() {
   ensureVoices();
   const session = meetingModule.createSession({
     outDir: meetingsDir(),
-    keepAudio: !!store.settings().keepMeetingAudio,
+    keepAudio: !!store.settings().keepAudio,
     tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
     log,
     onLines: (lines) => {
@@ -805,6 +806,8 @@ function startMeeting() {
       log(`meeting: segment transcribed by ${res.engine || 'unknown'}${res.ok ? '' : ' (failed)'} in ${res.elapsedMs ?? '?'}ms`);
       return res;
     },
+    // Read each time, so a fix added mid-meeting applies from the next line.
+    fixText: (t) => applyWordFixes(t, parseWordFixes(store.settings().wordFixes)),
     // Read at call time, so a model that finishes downloading mid-meeting is
     // used from then on.
     embedVoice: (samples) => (voiceEmbedder ? voiceEmbedder.embed(samples) : null),
@@ -978,6 +981,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     return;
   }
 
+  result.text = applyWordFixes(result.text, parseWordFixes(settings.wordFixes));
+
   // Written before delivery is attempted: a failed paste must never lose text.
   const entry = store.addEntry({
     id: crypto.randomUUID(),
@@ -987,7 +992,12 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     delivered: 'saved',
   });
 
-  // The transcript is safely in history now, so the audio has done its job.
+  // The transcript is safely in history now, so the audio has done its job,
+  // unless the user keeps recordings for checking a bad transcript later.
+  if (settings.keepAudio) {
+    const kept = recorderModule.keepCopy(file.path, path.join(app.getPath('documents'), 'Yapanese Recordings'), new Date(recordingStartedAt));
+    log(kept ? `recording kept: ${kept}` : 'recording could not be kept');
+  }
   recorderModule.discard(file.path);
 
   const delivery = settings.autoPaste

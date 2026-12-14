@@ -152,4 +152,23 @@ function discard(file) {
   try { fs.rmSync(file, { force: true }); } catch {}
 }
 
-module.exports = { create, repair, listOrphans, discard, HEADER_BYTES };
+/**
+ * A copy of a finished dictation, kept for replaying it later (Settings >
+ * Keep recordings), named "YYYY-MM-DD HHMMSS Dictation.wav". Returns the
+ * copy's path, or null if it could not be made; never throws.
+ */
+function keepCopy(file, dir, startedAt) {
+  try {
+    const p = (n) => String(n).padStart(2, '0');
+    const d = startedAt;
+    const name = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())} Dictation.wav`;
+    fs.mkdirSync(dir, { recursive: true });
+    const out = path.join(dir, name);
+    fs.copyFileSync(file, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { create, repair, listOrphans, discard, keepCopy, HEADER_BYTES };

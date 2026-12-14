@@ -205,6 +205,9 @@ function createSession({
   // beside the transcript, with a manifest, so tools/replay-meeting.js can run
   // the meeting again through newer code.
   keepAudio = false,
+  // The user's word fixes, run on each finished line (not on single engine
+  // words, so a fix for a two-word phrase still applies).
+  fixText = (t) => t,
 }) {
   const startedAt = now();
   const title = meetingTitle(startedAt);
@@ -360,6 +363,7 @@ function createSession({
               ? [{ startMs: 0, endMs: Math.round(durationSeconds * 1000), text: plain }]
               : [];
           }
+          parsed = parsed.map((l) => ({ ...l, text: fixText(l.text) })).filter((l) => l.text);
           const fresh = shiftLines(parsed, offsetMs, speaker);
           if (!fresh.length) return;
           if (speaker === 'Them' && embedVoice) labelVoices(parsed, fresh, pcm, sampleRate);

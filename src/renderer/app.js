@@ -240,7 +240,8 @@ function renderSettings() {
   el('vad').checked = settings.vad !== false;
   el('autopaste').checked = !!settings.autoPaste;
   el('autostart').checked = !!settings.launchAtLogin;
-  el('keep-meeting-audio').checked = !!settings.keepMeetingAudio;
+  el('keep-audio').checked = !!settings.keepAudio;
+  if (document.activeElement !== el('word-fixes')) el('word-fixes').value = settings.wordFixes || '';
   el('autoupdate').checked = !!settings.autoDownloadUpdates;
   el('indicator').checked = settings.showIndicator !== false;
   el('indicator-pos').textContent = settings.hudPosition
@@ -309,9 +310,21 @@ el('autopaste').addEventListener('change', async (e) => {
 el('autostart').addEventListener('change', async (e) => {
   settings = await api.setSettings({ launchAtLogin: e.target.checked });
 });
-el('keep-meeting-audio').addEventListener('change', async (e) => {
-  settings = await api.setSettings({ keepMeetingAudio: e.target.checked });
+el('keep-audio').addEventListener('change', async (e) => {
+  settings = await api.setSettings({ keepAudio: e.target.checked });
 });
+// Saved as typed (after a short pause) and when the box loses focus, so a fix
+// applies to the very next dictation without a Save button.
+let wordFixesTimer = null;
+const saveWordFixes = async () => {
+  clearTimeout(wordFixesTimer);
+  settings = await api.setSettings({ wordFixes: el('word-fixes').value });
+};
+el('word-fixes').addEventListener('input', () => {
+  clearTimeout(wordFixesTimer);
+  wordFixesTimer = setTimeout(saveWordFixes, 600);
+});
+el('word-fixes').addEventListener('blur', saveWordFixes);
 el('autoupdate').addEventListener('change', async (e) => {
   settings = await api.setSettings({ autoDownloadUpdates: e.target.checked });
 });

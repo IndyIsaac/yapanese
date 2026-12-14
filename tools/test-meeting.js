@@ -194,6 +194,23 @@ await testAsync('session reports each segment\'s new lines, shifted and tagged',
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+await testAsync('fixText (the word fixes) runs on whole lines, so a two-word phrase built from engine words is fixed', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-fix-'));
+  const session = createSession({
+    outDir: tmp, tempDir: path.join(tmp, 'seg'),
+    transcribeSegment: async () => ({ ok: true, text: 'call Sa Rah.', words: [
+      { startMs: 0, endMs: 300, text: 'call' }, { startMs: 300, endMs: 500, text: 'Sa' }, { startMs: 500, endMs: 900, text: 'Rah.' }] }),
+    fixText: (t) => t.replace('Sa Rah', 'Sarah'),
+  });
+  await session.addSegment({ speaker: 'Them', offsetMs: 0, pcm: Buffer.alloc(3200), sampleRate: 16000 });
+  await session.finish();
+  assert.deepEqual(session.lines().map((l) => l.text), ['call Sarah.']);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
 await testAsync('keepAudio saves every segment and quiet stretch beside the transcript, with a manifest to replay it', async () => {
   const fs = require('node:fs');
   const os = require('node:os');
