@@ -242,6 +242,13 @@
           <h3>System</h3>
           <div class="field">
             <div class="label">
+              <b>Downloads</b>
+              <span>What is installed on this PC, and the optional extras.</span>
+            </div>
+            <div class="control"><button class="btn" id="open-setup">Open</button></div>
+          </div>
+          <div class="field">
+            <div class="label">
               <b>Start with Windows</b>
               <span>Launch hidden in the tray when you log in.</span>
             </div>
@@ -319,6 +326,8 @@
           <p>Fetched once, then it all runs offline.</p>
         </div>
 
+        <div id="setup-thai-offer"></div>
+
         <div class="group" id="setup-engine-group">
           <h3>Engine</h3>
           <p class="group-note">
@@ -367,6 +376,18 @@
     </div>
   </section>
 </main>
+
+<!-- Asked before the first Thai download, whichever control asked for Thai. -->
+<div class="scrim" id="thai-confirm" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="thai-confirm-text">
+    <span class="lang-tag">TH</span>
+    <p id="thai-confirm-text"></p>
+    <div class="sheet-actions">
+      <button class="btn" id="thai-confirm-stay">Stay on English</button>
+      <button class="btn btn-primary" id="thai-confirm-go">Download</button>
+    </div>
+  </div>
+</div>
 
 <div class="toasts" id="toasts"></div>
 

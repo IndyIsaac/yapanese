@@ -54,7 +54,11 @@ const setupState = {
   modelsDir: 'C:\\Users\\you\\AppData\\Roaming\\Yapanese\\models',
 };
 
-const language = { mode: 'th-en', installed: true, downloading: null, error: null };
+const thaiUser = process.env.THAI_USER === '1';
+const language = thaiUser
+  ? { mode: 'th-en', installed: true, downloading: null, error: null }
+  : { mode: 'en', installed: false, downloading: null, error: null };
+if (!thaiUser) setupState.models = setupState.models.map((m) => (m.id === 'qwen' ? { ...m, installed: false } : m));
 
 const diagnostics = {
   version: '0.5.0', electron: '33', dataDir: 'C:\\Users\\you\\AppData\\Roaming\\Yapanese',

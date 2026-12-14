@@ -341,6 +341,7 @@ async function renderDiagnostics() {
 }
 
 function renderLanguage(st) {
+  langState = st;
   // The chips in the top bar and in Settings are the same control.
   for (const b of document.querySelectorAll('button[data-lang]')) {
     const lit = b.dataset.lang === 'en' ? st.mode !== 'th' : st.mode !== 'en';
@@ -353,12 +354,103 @@ function renderLanguage(st) {
   line.textContent = dl
     ? `Downloading the Thai model: ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}% (${mb(dl.received)} of ${mb(dl.total)}). The standard model is used until it finishes.`
     : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH to try the download again.` : '';
+  renderThaiOffer();
 }
 for (const b of document.querySelectorAll('button[data-lang]')) {
   b.addEventListener('click', async () => renderLanguage(await api.toggleLanguage(b.dataset.lang)));
 }
 api.on('language:state', renderLanguage);
 api.getLanguage().then(renderLanguage);
+
+// ------------------------------------------------------------- Thai offer
+//
+// Thai is a 2.5 GB download that most people would never find behind the EN
+// chip. It is offered once, on Today and on Setup, to anyone who has not
+// chosen yet; and any control that would start the download asks first.
+
+let langState = null;
+const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+function renderThaiOffer() {
+  const today = el('thai-offer');
+  const setup = el('setup-thai-offer');
+  const st = langState;
+  if (!st || !setupState) { today.innerHTML = ''; setup.innerHTML = ''; return; }
+  if (st.downloading) {
+    const line = el('language-progress').textContent;
+    today.innerHTML = `<div class="offer offer-progress"><p>${escapeHtml(line)}</p></div>`;
+    setup.innerHTML = '';
+    return;
+  }
+  const show = window.PageLogic.shouldOfferThai({
+    mode: st.mode, installed: st.installed, downloading: !!st.downloading,
+    dismissed: !!settings.thaiOfferDismissed, englishReady: !!setupState.ready,
+  });
+  today.innerHTML = show ? `
+    <div class="offer">
+      <div>
+        <b class="th offer-title" lang="th">พูดไทยด้วยไหม?</b>
+        <p>Mix English and <span class="th" lang="th">ไทย</span> in one sentence, the way you actually talk. 2.5 GB, offline.</p>
+      </div>
+      <button class="btn btn-primary" data-offer="add">Add Thai</button>
+      <button class="btn btn-ghost" data-offer="dismiss" aria-label="Not now" title="Not now">✕</button>
+    </div>` : '';
+  setup.innerHTML = show ? `
+    <div class="offer offer-setup">
+      <div>
+        <b class="offer-title">Speak Thai too?</b>
+        <p>Yapanese can write English and Thai in the same sentence. Adds a 2.5 GB download, runs offline like the rest.</p>
+      </div>
+      <button class="btn btn-primary" data-offer="add">Add Thai</button>
+      <button class="btn" data-offer="dismiss">Not now</button>
+    </div>` : '';
+}
+
+async function onOfferClick(ev) {
+  const btn = ev.target.closest('button[data-offer]');
+  if (!btn) return;
+  if (btn.dataset.offer === 'add') {
+    // The button is the confirmation, so it does not ask again.
+    renderLanguage(await api.setLanguage('th-en', { confirmed: true }));
+  } else {
+    settings = await api.setSettings({ thaiOfferDismissed: true });
+    renderThaiOffer();
+  }
+}
+el('thai-offer').addEventListener('click', onOfferClick);
+el('setup-thai-offer').addEventListener('click', onOfferClick);
+
+let confirmMode = null;
+let confirmReturn = null;
+
+function closeThaiConfirm() {
+  el('thai-confirm').hidden = true;
+  confirmMode = null;
+  confirmReturn?.focus?.();
+  confirmReturn = null;
+}
+
+/** The question asked before the first Thai download (see askThai in main.js). */
+function showThaiConfirm({ mode, bytes }) {
+  confirmMode = mode;
+  confirmReturn = document.activeElement;
+  el('thai-confirm-text').textContent =
+    `This needs the Thai engine (${bytes > 0 ? gb(bytes) : '2.5 GB'}). Download now?`;
+  el('thai-confirm').hidden = false;
+  el('thai-confirm-go').focus();
+}
+el('thai-confirm-go').addEventListener('click', async () => {
+  const mode = confirmMode;
+  closeThaiConfirm();
+  if (mode) renderLanguage(await api.setLanguage(mode, { confirmed: true }));
+});
+el('thai-confirm-stay').addEventListener('click', closeThaiConfirm);
+el('thai-confirm').addEventListener('click', (ev) => { if (ev.target === el('thai-confirm')) closeThaiConfirm(); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !el('thai-confirm').hidden) closeThaiConfirm();
+});
+api.on('language:confirm', showThaiConfirm);
+el('open-setup').addEventListener('click', () => showView('setup'));
 
 el('speed').addEventListener('change', async (e) => {
   settings = await api.setSettings({ speed: e.target.value });
@@ -711,6 +803,7 @@ async function refreshSetup() {
   if (!chosenEngine) chosenEngine = setupState.recommended;
   applyReadiness({ ready: setupState.ready });
   renderSetup();
+  renderThaiOffer();
 }
 
 el('setup-engines').addEventListener('click', (ev) => {

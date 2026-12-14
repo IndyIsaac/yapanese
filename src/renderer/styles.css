@@ -288,24 +288,40 @@ kbd {
 
 /* -------------------------------------------------------------- settings */
 
-.settings { max-width: 620px; }
-.group { margin-bottom: 26px; }
-.group > h3 {
-  font-size: 12px; font-weight: 600; letter-spacing: 0.05em;
-  text-transform: uppercase; color: var(--text-3);
-  margin-bottom: 10px;
+/* Settings and Setup share this layout: a big page title, then each group
+   as a row, its name in Newsreader on the left and its fields on the right,
+   separated by hairlines rather than boxed in cards. */
+.view-head { padding: 26px 30px 4px; flex: 0 0 auto; display: flex; align-items: baseline; gap: 14px; }
+.view-head h2 { font: 400 44px/1 'Newsreader', serif; letter-spacing: -0.03em; }
+.scroll { flex: 1; overflow-y: auto; padding: 0 30px 40px; }
+
+.settings { max-width: 860px; }
+.group {
+  display: grid; grid-template-columns: 170px minmax(0, 1fr); column-gap: 24px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--rule);
 }
+.group:last-child { border-bottom: 0; }
+.group > h3 {
+  grid-column: 1; grid-row: 1 / span 40;
+  font: 400 22px/1.15 'Newsreader', serif; letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.group > :not(h3) { grid-column: 2; }
+@media (max-width: 760px) {
+  .group { grid-template-columns: minmax(0, 1fr); }
+  .group > h3 { grid-row: auto; margin-bottom: 8px; }
+  .group > :not(h3) { grid-column: 1; }
+}
+
 .field {
   display: flex; align-items: center; gap: 16px;
-  padding: 13px 15px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  margin-bottom: 7px;
+  padding: 9px 0;
 }
+.field + .field { border-top: 1px dashed var(--rule); }
 .field .label { flex: 1; min-width: 0; }
 .field .label b { display: block; font-size: 13.5px; font-weight: 500; }
-.field .label span { display: block; font-size: 12.5px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
+.field .label span { display: block; font-size: 12.5px; color: var(--dim); margin-top: 2px; line-height: 1.5; max-width: 52ch; }
 /* Allowed to shrink. A microphone whose Windows name runs to sixty
    characters would otherwise push the control wider than the panel. */
 .field .control { flex: 0 1 auto; min-width: 0; max-width: 100%; }
@@ -315,31 +331,29 @@ kbd {
   width: 100%;
   min-height: 84px;
   resize: vertical;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  color: var(--text);
-  font: inherit; font-size: 13px; line-height: 1.6;
-  padding: 8px 10px;
-  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+  background: var(--raise);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--ink);
+  font: 400 15px/1.55 'Newsreader', 'Noto Serif Thai', serif;
+  padding: 9px 12px;
+  transition: border-color 120ms var(--ease);
 }
-.field textarea::placeholder { color: var(--text-3); }
-.field textarea:focus { border-color: var(--accent); background: var(--surface); outline: none; }
+.field textarea::placeholder { color: var(--dim); }
+.field textarea:focus { border-color: var(--ink); outline: none; }
 
 select, .hotkey-input {
   appearance: none;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  color: var(--text);
-  font: inherit; font-size: 13px;
+  background: var(--raise);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--ink);
+  font: 500 12.5px 'Geist', sans-serif;
   padding: 7px 30px 7px 10px;
   min-width: 190px;
   /* Device names like "Microphone (2- High Definition Audio Device)" size a
      select to their full width unless it is capped, and the overflow pushes
-     straight out of the settings panel. An absolute cap rather than a
-     percentage: the percentage would resolve against a box that is itself
-     sized by this element's content. */
+     straight out of the settings panel. */
   max-width: 260px;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -347,8 +361,7 @@ select, .hotkey-input {
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
-select:focus { border-color: var(--accent); outline: none; }
-
+select:focus { border-color: var(--ink); outline: none; }
 .hotkey-input {
   background-image: none;
   padding: 7px 12px;
@@ -356,59 +369,48 @@ select:focus { border-color: var(--accent); outline: none; }
   font-variant-numeric: tabular-nums;
   min-width: 170px;
 }
-.hotkey-input[data-listening='true'] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-hi);
-}
+.hotkey-input[data-listening='true'] { border-color: var(--ink); background: var(--soft); }
 
 .switch {
   appearance: none; cursor: pointer;
-  width: 38px; height: 22px; border-radius: 11px;
-  background: var(--surface-3); border: 1px solid var(--line);
+  width: 36px; height: 21px; border-radius: 11px;
+  background: var(--rule); border: 0;
   position: relative;
-  transition: background 160ms var(--ease), border-color 160ms var(--ease);
+  transition: background 160ms var(--ease);
 }
 .switch::after {
   content: ''; position: absolute;
-  top: 2px; left: 2px;
+  top: 2.5px; left: 2.5px;
   width: 16px; height: 16px; border-radius: 50%;
-  background: var(--text-3);
+  background: var(--raise);
+  box-shadow: 0 1px 2px var(--shadow);
   transition: transform 180ms var(--ease), background 160ms var(--ease);
 }
-.switch:checked { background: var(--accent); border-color: var(--accent); }
-.switch:checked::after { transform: translateX(16px); background: var(--paper); }
+.switch:checked { background: var(--ink); }
+.switch:checked::after { transform: translateX(15px); background: var(--paper); }
 
-.gestures {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 4px 15px;
-}
+.gestures { padding: 2px 0; }
 .gesture {
   display: flex; align-items: baseline; gap: 14px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 9px 0;
+  border-top: 1px dashed var(--rule);
 }
-.gesture:last-child { border-bottom: 0; }
 .g-key {
-  flex: 0 0 128px;
-  font-size: 12.5px; font-weight: 500; color: var(--text);
-  font-variant-numeric: tabular-nums;
+  flex: 0 0 160px;
+  font: 500 11.5px 'Geist Mono', monospace; color: var(--ink);
 }
-.g-desc { font-size: 12.5px; color: var(--text-3); line-height: 1.55; }
+.g-desc { font-size: 12.5px; color: var(--dim); line-height: 1.55; }
 
 .note {
   display: flex; gap: 9px;
-  font-size: 12.5px; line-height: 1.6; color: var(--text-3);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 11px 13px;
-  margin-top: 7px;
+  font-size: 12.5px; line-height: 1.6; color: var(--dim);
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
 }
 .note svg { flex: 0 0 auto; margin-top: 2px; color: var(--warn); }
-.note b { color: var(--text-2); font-weight: 500; }
+.note b { color: var(--ink); font-weight: 500; }
 
 .diag { font-size: 12.5px; color: var(--text-3); }
 .diag div { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line-soft); }
@@ -418,7 +420,7 @@ select:focus { border-color: var(--accent); outline: none; }
   font-family: 'Geist Mono', monospace;
   color: var(--text-2); word-break: break-all;
 }
-.diag .missing { color: var(--live); }
+.diag .missing { color: var(--danger); }
 
 /* ----------------------------------------------------------------- toast */
 
@@ -587,13 +589,13 @@ select:focus { border-color: var(--accent); outline: none; }
 .component .mark svg { color: var(--good); }
 .component[data-status='pending'] .mark svg,
 .component[data-status='working'] .mark svg { color: var(--text-3); }
-.component[data-status='failed'] .mark svg { color: var(--live); }
+.component[data-status='failed'] .mark svg { color: var(--danger); }
 
 .component .c-name { font-size: 13.5px; font-weight: 500; }
 .component .c-note { font-size: 12.5px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
 .component .c-size { font-size: 12px; color: var(--text-3); white-space: nowrap; padding-top: 1px; }
 .component[data-status='done'] .c-size { color: var(--good); }
-.component[data-status='failed'] .c-size { color: var(--live); }
+.component[data-status='failed'] .c-size { color: var(--danger); }
 
 /* Only present while a component is being fetched — a bar that sits there
    empty for everything else reads as work that is not happening. */
@@ -667,3 +669,59 @@ select:focus { border-color: var(--accent); outline: none; }
 .chips button:hover { color: var(--ink); }
 .chips button[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
 .chips button[data-lang='th'][aria-pressed='true'] { background: var(--thai); color: var(--on-thai); }
+
+/* ------------------------------------------------------------ Thai offer */
+
+.offer {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+  margin: 0 0 24px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--raise);
+  border: 1px solid var(--rule);
+}
+.offer .offer-title { display: block; font: 500 22px/1.25 'Noto Serif Thai', 'Newsreader', serif; margin-bottom: 2px; }
+.offer-setup .offer-title { font: 400 24px/1.2 'Newsreader', serif; color: var(--ink); }
+.offer p { font: 400 16px/1.45 'Newsreader', 'Noto Serif Thai', serif; color: var(--ink); }
+.offer-setup p { color: var(--dim); }
+.offer-setup { margin: 8px 0 4px; }
+.offer-progress { grid-template-columns: 1fr; }
+.offer-progress p { font: 400 12px/1.5 'Geist Mono', monospace; color: var(--dim); }
+@media (max-width: 760px) {
+  .offer { grid-template-columns: 1fr auto; }
+  .offer > div { grid-column: 1 / -1; }
+}
+
+/* The question before the first Thai download: in the window, not a native
+   dialog, so it reads like the rest of the app and cannot block the HUD. */
+.scrim {
+  position: fixed; inset: 40px 0 0;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--paper) 60%, transparent);
+  backdrop-filter: blur(3px);
+  z-index: 40;
+}
+.scrim[hidden] { display: none; }
+.sheet {
+  width: min(380px, calc(100vw - 48px));
+  background: var(--raise);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: 0 30px 60px -20px var(--shadow);
+}
+.lang-tag {
+  display: inline-block;
+  font: 500 11px 'Geist Mono', monospace;
+  background: var(--thai); color: var(--on-thai);
+  border-radius: 99px; padding: 3px 9px;
+  margin-bottom: 14px;
+}
+.sheet p { font: 400 21px/1.35 'Newsreader', serif; letter-spacing: -0.01em; margin-bottom: 20px; }
+.sheet-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Setup's page head and lede, in the same type as the rest. */
+.view-head .count { font: 400 11.5px 'Geist Mono', monospace; color: var(--dim); }
+.setup-lede { padding: 14px 0 6px; }
+.setup-lede h3 { font: 400 22px/1.2 'Newsreader', serif; letter-spacing: -0.015em; margin-bottom: 6px; font-weight: 400; }
+.setup-lede p { font: 400 16px/1.55 'Newsreader', serif; color: var(--dim); }
