@@ -71,6 +71,12 @@ contextBridge.exposeInMainWorld('yapanese', {
   toggleLanguage: (which) => ipcRenderer.invoke('language:toggle', which),
   cycleLanguage: () => ipcRenderer.invoke('language:cycle'),
 
+  // meetings view
+  getMeetingDays: () => ipcRenderer.invoke('meetings:days'),
+  getMeetingDay: (date) => ipcRenderer.invoke('meetings:day', date),
+  getMeetingSegments: (file) => ipcRenderer.invoke('meetings:segments', file),
+  getMeetingSegment: (file, segFile) => ipcRenderer.invoke('meetings:segment', file, segFile),
+
   // palette (palette window only)
   getPaletteCorpus: () => ipcRenderer.invoke('palette:corpus'),
   paletteCopy: (text) => ipcRenderer.invoke('palette:copy', text),
