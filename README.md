@@ -117,9 +117,9 @@ npm run dist       # -> dist\Yapanese-Setup-<version>.exe
 npm start          # or just run it from source
 ```
 
-Running from source shows Electron's icon in the taskbar rather than
-Yapanese's, because the process really is `electron.exe`. The installed build
-does not have this problem.
+Running from source, Yapanese adds a "Yapanese (test copy)" shortcut to the
+Start Menu on first launch, so the taskbar and notifications show its icon
+rather than Electron's.
 
 </details>
 

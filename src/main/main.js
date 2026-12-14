@@ -21,6 +21,7 @@ const { locate } = require('./tools');
 const setup = require('./setup');
 const updater = require('./updater');
 const { makeTrayIcon } = require('./icon');
+const { planTestCopyShortcuts } = require('./shortcuts');
 const { log, redact, reset: resetLog, FILE: LOG_FILE } = require('./log');
 const hotkeysModule = require('./hotkeys');
 const recorderModule = require('./recorder');
@@ -1574,16 +1575,41 @@ ipcMain.handle('setup:cancel', () => {
 // resolve to a Start Menu shortcut, which exists only after installation, and
 // a dev instance should not claim the identity of the installed one.
 //
-// This does not affect the taskbar icon either way. Running from source the
-// process is electron.exe and Windows takes the taskbar button icon from the
-// executable, whatever the window icon is set to — verified by giving a bare
-// window the icon both as a path and as a NativeImage with an explicit
-// setIcon, which still showed the Electron logo. Packaging is the only fix,
-// and there the executable carries the icon itself. Must match build.appId.
+// Windows draws the taskbar button and notifications from the Start Menu
+// shortcut carrying this id, not from the window icon. The installer writes
+// that shortcut for the installed app. Must match build.appId.
 if (app.isPackaged) app.setAppUserModelId('dev.yapanese.app');
-// Running from source: its own taskbar identity, so it shows the Yapanese icon
-// and is not mistaken for the installed copy.
-else app.setAppUserModelId('dev.yapanese.app.test');
+// Running from source: its own id, so it is not mistaken for the installed
+// copy, and its own shortcut with the Yapanese icon. Without that shortcut
+// Windows falls back to one pointing at electron.exe and shows the Electron
+// logo in the taskbar and on notifications.
+else {
+  app.setAppUserModelId('dev.yapanese.app.test');
+  if (process.platform === 'win32') brandTestCopyShortcut();
+}
+
+function brandTestCopyShortcut() {
+  try {
+    const startMenuDir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    const existing = [];
+    for (const name of fs.readdirSync(startMenuDir)) {
+      if (!name.toLowerCase().endsWith('.lnk')) continue;
+      const file = path.join(startMenuDir, name);
+      try {
+        const s = shell.readShortcutLink(file);
+        existing.push({ file, target: s.target, icon: s.icon, appUserModelId: s.appUserModelId });
+      } catch { /* not a readable shortcut */ }
+    }
+    const repoDir = path.join(__dirname, '..', '..');
+    const ops = planTestCopyShortcuts({
+      startMenuDir, existing, electronExe: process.execPath, repoDir,
+      icon: path.join(repoDir, 'assets', 'icon.ico'), appId: 'dev.yapanese.app.test',
+    });
+    for (const o of ops) shell.writeShortcutLink(o.file, o.op, o.options);
+  } catch (err) {
+    console.error('test copy shortcut:', err.message);
+  }
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

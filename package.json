@@ -38,6 +38,7 @@
       "src/**/*",
       "assets/icon.ico",
       "assets/icon.png",
+      "assets/tray/*.png",
       "!node_modules/@fontsource/**/*",
       "node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2",
       "node_modules/@fontsource/newsreader/files/newsreader-latin-500-normal.woff2",
