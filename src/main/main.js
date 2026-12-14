@@ -142,6 +142,14 @@ function createMainWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Errors only: the page shows what people said, and the log must not.
+  mainWindow.webContents.on('console-message', (details, level, message, line, source) => {
+    const lvl = details?.level ?? level;
+    if (lvl !== 'error' && lvl !== 3) return;
+    const src = details?.sourceId ?? source;
+    log('window console error:', details?.message ?? message, `(${String(src).split(/[\\/]/).pop()}:${details?.lineNumber ?? line})`);
+  });
+  mainWindow.webContents.on('render-process-gone', (_e, d) => log('window: RENDERER GONE', d));
 
   // Closing the window parks the app in the tray rather than quitting it.
   mainWindow.on('close', (e) => {
@@ -676,7 +684,15 @@ const keptRecordingsDir = () => path.join(app.getPath('documents'), 'Yapanese Re
 ipcMain.handle('meetings:days', () => meetingsData.listDays({ meetingsDir: meetingsDir(), history: store.history() }));
 ipcMain.handle('meetings:day', (_e, date) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
-  return meetingsData.loadDay({ date, meetingsDir: meetingsDir(), recordingsDir: keptRecordingsDir(), history: store.history() });
+  const t = Date.now();
+  try {
+    const day = meetingsData.loadDay({ date, meetingsDir: meetingsDir(), recordingsDir: keptRecordingsDir(), history: store.history() });
+    log(`meetings: ${date} — ${day.meetings.length} meeting(s), ${day.meetings.filter((m) => m.audio).length} with audio, ${day.dictations.length} dictation(s), ${Date.now() - t} ms`);
+    return day;
+  } catch (err) {
+    log('meetings: could not load', date, '—', err.message);
+    return null;
+  }
 });
 ipcMain.handle('meetings:segments', (_e, file) => meetingsData.segments(meetingsDir(), file));
 ipcMain.handle('meetings:open', (_e, file) => {
