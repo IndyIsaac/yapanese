@@ -24,9 +24,9 @@ English, Thai, or both mixed in one sentence. No account, no cloud, no per-minut
 
 <br>
 
-<img src="assets/demo.gif" width="820" alt="Holding Ctrl+Win, speaking, and the text appearing in Notepad">
+<img src="assets/demo.gif" width="820" alt="The island listening to a mixed Thai and English sentence, writing it, and pasting it into a message">
 
-<sub><b>Real capture.</b> Audio through a webcam microphone, transcribed locally in 866&nbsp;ms.</sub>
+<sub>A synthesized Thai voice says a mixed sentence; Yapanese wrote it on this PC with Qwen3-ASR in 1.5&nbsp;s. The island is the app's own code, rendered off screen (<code>tools/make-demo.js</code>). Note "slide" came out in Thai script: mixed sentences still do that sometimes.</sub>
 
 </div>
 
