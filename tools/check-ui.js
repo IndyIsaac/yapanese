@@ -246,6 +246,20 @@ async function run() {
   await press('ArrowLeft');
   const back = await playState();
   check('playback: right and left arrows move the selected line', moved.line === 1 && back.line === 0, JSON.stringify({ moved: moved.line, back: back.line }));
+  // Leaving the tab stops the audio: nothing there could stop it otherwise.
+  await press(' ');
+  await settle();
+  const left = await js(mt, `(() => { const was = document.getElementById('view-meetings').dataset.playing || null; showView('today');
+    const now = document.getElementById('view-meetings').dataset.playing || null; showView('meetings'); return { was, now }; })()`);
+  check('playback: leaving the Meetings tab stops it', left.was === 'true' && left.now === null, JSON.stringify(left));
+  await settle();
+  await js(mt, `document.querySelector('.band[data-file="${mtSync}"]').click()`);
+  // A re-read can leave the selected line past the end (the final pass merges lines).
+  const stale = await js(mt, `(async () => { Meetings.state.line = 99; await Meetings.show(); Meetings.play();
+    await new Promise((r) => setTimeout(r, 200));
+    const out = { playing: document.getElementById('view-meetings').dataset.playing || null, on: document.querySelectorAll('#mt-lines .mt-line.on').length };
+    Meetings.stop(); return out; })()`);
+  check('playback: a stale selected line is clamped, and Play still works', stale.playing === 'true' && stale.on === 1, JSON.stringify(stale));
   await js(mt, `document.querySelector('.band[data-file="${mtCall}"]').click()`);
   const before = (await playState()).calls.length;
   await press(' ');

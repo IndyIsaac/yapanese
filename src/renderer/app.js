@@ -980,6 +980,8 @@ function showView(name) {
   // by the install that ran the last time this view was open.
   if (name === 'setup' && !installing) refreshSetup();
   if (name === 'meetings') window.Meetings.show();
+  // Only the Meetings tab can stop its audio, so leaving it stops it.
+  else window.Meetings.stop();
 }
 
 // ------------------------------------------------------------------- boot
@@ -990,8 +992,9 @@ api.on('navigate', showView);
 api.on('toast', ({ kind, message }) => toast(kind, message));
 api.on('history:changed', async () => {
   entries = await api.getHistory(); renderHistory();
-  // A meeting that just ended belongs on the Meetings timeline too.
-  if (currentView === 'meetings') window.Meetings.show();
+  // A meeting that just ended belongs on the Meetings timeline too; but a
+  // reload stops playback, so not while something is playing.
+  if (currentView === 'meetings' && !document.getElementById('view-meetings').dataset.playing) window.Meetings.show();
 });
 
 /**

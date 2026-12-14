@@ -58,6 +58,9 @@
       state.file = latest ? latest.file : null;
       state.line = 0;
     }
+    // The final pass can merge lines, so a kept index may now be past the end.
+    const m = selected();
+    state.line = m ? Math.max(0, Math.min(state.line, m.lines.length - 1)) : 0;
     render();
   }
 
@@ -309,6 +312,8 @@
     }
   });
   $('mt-play').addEventListener('click', () => { if (playing) stop(); else play(); });
+  // Closed to the tray: nothing on screen could stop it.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 
   $('mt-prev').addEventListener('click', () => step(1));
   $('mt-next').addEventListener('click', () => step(-1));

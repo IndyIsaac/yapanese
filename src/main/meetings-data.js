@@ -60,15 +60,19 @@ function peaksOf(buf, rate = 10) {
   }
 }
 
-/** One envelope per side, each segment's loudness placed at its offset. */
-function sideEnvelopes(audioDir, manifest, rate = 10) {
+/** The segments of a manifest that can be read at all; a bad shape lists none. */
+function usable(manifest) {
+  const list = manifest && typeof manifest === 'object' && Array.isArray(manifest.segments) ? manifest.segments : [];
+  return list.filter((s) => s && typeof s === 'object' && SIDES.includes(s.speaker)
+    && typeof s.file === 'string' && s.file && baseName(s.file) === s.file);
+}
+
+/** Lays each segment's loudness at its offset, one envelope per side. */
+function place(read, rate) {
   const sides = { Me: [], Them: [] };
-  for (const seg of (manifest && manifest.segments) || []) {
-    const lane = sides[seg.speaker];
-    if (!lane || !seg.file || baseName(seg.file) !== seg.file) continue;
-    let p = null;
-    try { p = peaksOf(fs.readFileSync(path.join(audioDir, seg.file)), rate); } catch {}
+  for (const { seg, p } of read) {
     if (!p) continue;
+    const lane = sides[seg.speaker];
     const at = Math.round(((Number(seg.offsetMs) || 0) / 1000) * rate);
     while (lane.length < at + p.peaks.length) lane.push(0);
     p.peaks.forEach((v, i) => { lane[at + i] = Math.max(lane[at + i], v); });
@@ -76,6 +80,42 @@ function sideEnvelopes(audioDir, manifest, rate = 10) {
   const len = Math.max(...SIDES.map((s) => sides[s].length));
   for (const s of SIDES) while (sides[s].length < len) sides[s].push(0);
   return { rate, startMs: 0, sides };
+}
+
+/** One envelope per side, each segment's loudness placed at its offset. */
+function sideEnvelopes(audioDir, manifest, rate = 10) {
+  return place(usable(manifest).map((seg) => {
+    let p = null;
+    try { p = peaksOf(fs.readFileSync(path.join(audioDir, seg.file)), rate); } catch {}
+    return { seg, p };
+  }), rate);
+}
+
+// An hour of kept audio is a couple of hundred MB, so it is read without
+// blocking main (one file at a time) and only once per version of the
+// manifest, which grows while a meeting is still being written.
+const envelopeCache = new Map();
+async function envelopeFor(audioDir, rate = 10) {
+  let stat;
+  try { stat = await fs.promises.stat(path.join(audioDir, 'manifest.json')); } catch { return null; }
+  const stamp = `${stat.mtimeMs}|${stat.size}`;
+  const hit = envelopeCache.get(audioDir);
+  if (hit && hit.stamp === stamp) return hit.env;
+  let manifest = null;
+  try { manifest = JSON.parse(await fs.promises.readFile(path.join(audioDir, 'manifest.json'), 'utf8')); } catch {}
+  const segs = usable(manifest);
+  let env = null;
+  if (segs.length) {
+    const read = [];
+    for (const seg of segs) {
+      let p = null;
+      try { p = peaksOf(await fs.promises.readFile(path.join(audioDir, seg.file)), rate); } catch {}
+      read.push({ seg, p });
+    }
+    env = place(read, rate);
+  }
+  envelopeCache.set(audioDir, { stamp, env });
+  return env;
 }
 
 /** The kept copy of a dictation, by its local start time to the second. */
@@ -108,9 +148,9 @@ function titleOf(text, file) {
   return file.replace(/\.txt$/i, '');
 }
 
-function loadMeeting(meetingsDir, file, history) {
+async function loadMeeting(meetingsDir, file, history) {
   let text = '';
-  try { text = fs.readFileSync(path.join(meetingsDir, file), 'utf8'); } catch {}
+  try { text = await fs.promises.readFile(path.join(meetingsDir, file), 'utf8'); } catch {}
   const [d, t] = meetingDate(file).split('T');
   const [y, mo, da] = d.split('-').map(Number);
   const [h, mi] = t.split(':').map(Number);
@@ -118,8 +158,7 @@ function loadMeeting(meetingsDir, file, history) {
   const startedAt = entry && !Number.isNaN(Date.parse(entry.startedAt))
     ? Date.parse(entry.startedAt)
     : new Date(y, mo - 1, da, h, mi).getTime();
-  const dir = audioDirFor(meetingsDir, file);
-  const manifest = readManifest(dir);
+  const audio = await envelopeFor(audioDirFor(meetingsDir, file));
   return {
     file,
     title: titleOf(text, file),
@@ -127,25 +166,26 @@ function loadMeeting(meetingsDir, file, history) {
     durationMs: entry && Number.isFinite(entry.durationMs) ? entry.durationMs : null,
     mode: (entry && entry.languageMode) || null,
     lines: parseMeeting(text, file).map(({ clock, speaker, text: said }) => ({ clock, speaker, text: said })),
-    audio: manifest ? sideEnvelopes(dir, manifest) : null,
+    audio,
   };
 }
 
 /** Everything that happened on one local day, in time order. */
-function loadDay({ date, meetingsDir, recordingsDir, history = [] }) {
-  const meetings = meetingFiles(meetingsDir)
-    .filter((f) => meetingDate(f).slice(0, 10) === date)
-    .map((f) => loadMeeting(meetingsDir, f, history))
-    .sort((a, b) => a.startedAt - b.startedAt);
-  const dictations = history
-    .filter((e) => e.kind !== 'meeting' && !Number.isNaN(Date.parse(e.startedAt)) && localDate(new Date(e.startedAt)) === date)
-    .map((e) => {
-      const kept = recordingsDir ? recordingFor(e, recordingsDir) : null;
-      let p = null;
-      if (kept) { try { p = peaksOf(fs.readFileSync(kept)); } catch {} }
-      return { id: e.id, startedAt: Date.parse(e.startedAt), durationMs: e.durationMs || 0, peaks: p ? p.peaks : null };
-    })
-    .sort((a, b) => a.startedAt - b.startedAt);
+async function loadDay({ date, meetingsDir, recordingsDir, history = [] }) {
+  const meetings = [];
+  for (const f of meetingFiles(meetingsDir).filter((x) => meetingDate(x).slice(0, 10) === date)) {
+    meetings.push(await loadMeeting(meetingsDir, f, history));
+  }
+  meetings.sort((a, b) => a.startedAt - b.startedAt);
+  const dictations = [];
+  for (const e of history) {
+    if (e.kind === 'meeting' || Number.isNaN(Date.parse(e.startedAt)) || localDate(new Date(e.startedAt)) !== date) continue;
+    const kept = recordingsDir ? recordingFor(e, recordingsDir) : null;
+    let p = null;
+    if (kept) { try { p = peaksOf(await fs.promises.readFile(kept)); } catch {} }
+    dictations.push({ id: e.id, startedAt: Date.parse(e.startedAt), durationMs: e.durationMs || 0, peaks: p ? p.peaks : null });
+  }
+  dictations.sort((x, y) => x.startedAt - y.startedAt);
   return { date, meetings, dictations };
 }
 
@@ -173,9 +213,7 @@ function meetingPath(meetingsDir, file) {
 /** The meeting's kept audio, in manifest order, for playback. */
 function segments(meetingsDir, file) {
   if (!isMeetingFile(file)) return [];
-  const manifest = readManifest(audioDirFor(meetingsDir, file));
-  return ((manifest && manifest.segments) || [])
-    .filter((s) => SIDES.includes(s.speaker) && typeof s.file === 'string' && baseName(s.file) === s.file)
+  return usable(readManifest(audioDirFor(meetingsDir, file)))
     .map((s) => ({ side: s.speaker, offsetMs: Number(s.offsetMs) || 0, segFile: s.file }));
 }
 
