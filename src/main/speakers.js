@@ -22,8 +22,8 @@ const VOICE_THRESHOLD = 0.45;
 const MIN_VOICEPRINT_MS = 700;
 // Under this a voiceprint is "weak": measured on real voices over a call codec,
 // 1-2 s clips score only 0.35-0.39 against their own speaker. A weak print
-// joins the closest voice at this lower bar rather than inventing a new person,
-// and does not shift that voice's average.
+// always joins the closest voice heard so far rather than inventing a new
+// person, and does not shift that voice's average.
 const WEAK_VOICEPRINT_MS = 2000;
 // One-word replies ("Great.", "Okay.") are 0.25-0.7 s. Too short to introduce a
 // new person, but picking among voices already heard from a window padded to
@@ -31,12 +31,17 @@ const WEAK_VOICEPRINT_MS = 2000;
 // the neighbouring line is close to a coin flip in a quick exchange.
 const TINY_VOICEPRINT_MS = 250;
 const TINY_WINDOW_MS = 500;
-const WEAK_THRESHOLD = 0.25;
 // The end-of-meeting pass compares groups by their average pairwise score,
 // which runs lower than live matching against a running average. Measured on
 // 10 calls (3-6 people, clean and Opus-24k): 0.35-0.40 all 100%, 0.30 merges
 // people, 0.45 splits one. The env var is for tools/test-speakers-accuracy.js.
 const LINK_THRESHOLD = Number(process.env.YAPANESE_LINK_THRESHOLD) || 0.38;
+// At the end of a meeting a voice counts as a person only with this much
+// evidence: two full sentences, or one long one. On a 3-person call (Dec 6)
+// the saved transcript had six "speakers"; every extra one had only ever said
+// one to four words. A voice with less is folded into the closest real one.
+const MIN_VOICE_LINES = 2;
+const MIN_VOICE_MS = 8000;
 
 function normalize(v) {
   let s = 0;
@@ -65,7 +70,8 @@ function createVoiceTracker({ threshold = VOICE_THRESHOLD } = {}) {
         const sim = dot(e, normalize(v.sum));
         if (sim > bestSim) { bestSim = sim; best = i; }
       });
-      if (weak && best >= 0 && bestSim >= WEAK_THRESHOLD) return best + 1;
+      // One short line is not enough to introduce a new person.
+      if (weak && best >= 0) return best + 1;
       if (best >= 0 && bestSim >= threshold) {
         const sum = voices[best].sum;
         for (let i = 0; i < sum.length; i++) sum[i] += e[i];
@@ -172,12 +178,13 @@ function carryIds(liveIds, groups) {
  * weak ones then join the closest resulting group. Returns a voice per item
  * (null where there was no print).
  */
-function finalVoices(items, threshold = LINK_THRESHOLD, weakThreshold = WEAK_THRESHOLD) {
+function finalVoices(items, threshold = LINK_THRESHOLD) {
   const strong = items.map((it, i) => (it.print && !it.weak && !it.tiny ? i : -1)).filter((i) => i >= 0);
   if (!strong.length) return items.map((it) => it.voice ?? null);
   const out = items.map((it) => (it.print ? it.voice ?? null : it.voice ?? null));
   const groups = clusterAll(strong.map((i) => items[i].print), threshold);
   const ids = carryIds(strong.map((i) => items[i].voice), groups);
+  foldThinVoices(strong.map((i) => items[i]), ids);
   const sums = new Map();
   strong.forEach((i, k) => {
     out[i] = ids[k];
@@ -187,19 +194,54 @@ function finalVoices(items, threshold = LINK_THRESHOLD, weakThreshold = WEAK_THR
     sums.set(ids[k], sum);
   });
   const centroids = [...sums.entries()].map(([id, sum]) => ({ id, c: normalize(sum) }));
-  let next = Math.max(0, ...ids, ...items.map((it) => it.voice || 0)) + 1;
+  // Weak and tiny lines join the closest voice: one short line is not enough
+  // to introduce a new person.
   items.forEach((it, i) => {
     if (!it.print || !(it.weak || it.tiny)) return;
-    const e = normalize(it.print);
-    let best = null;
-    let bestSim = -2;
-    for (const { id, c } of centroids) {
-      const s = dot(e, c);
-      if (s > bestSim) { bestSim = s; best = id; }
-    }
-    out[i] = it.tiny || bestSim >= weakThreshold ? best : next++;
+    out[i] = closest(normalize(it.print), centroids);
   });
   return out;
+}
+
+function closest(e, centroids) {
+  let best = null;
+  let bestSim = -2;
+  for (const { id, c } of centroids) {
+    const s = dot(e, c);
+    if (s > bestSim) { bestSim = s; best = id; }
+  }
+  return best;
+}
+
+/**
+ * The evidence rule, in place on ids: a voice with fewer than MIN_VOICE_LINES
+ * strong lines and under MIN_VOICE_MS of them is not a person; each of its
+ * lines moves to the closest voice that is. When no voice has enough yet (a
+ * short meeting) nothing moves.
+ */
+function foldThinVoices(strongItems, ids) {
+  const evidence = new Map();   // id -> { lines, ms }
+  strongItems.forEach((it, k) => {
+    const e = evidence.get(ids[k]) || { lines: 0, ms: 0 };
+    e.lines++;
+    const ms = (it.endMs ?? 0) - (it.startMs ?? 0);
+    if (ms > 0) e.ms += ms;
+    evidence.set(ids[k], e);
+  });
+  const real = new Set([...evidence].filter(([, e]) => e.lines >= MIN_VOICE_LINES || e.ms >= MIN_VOICE_MS).map(([id]) => id));
+  if (!real.size || real.size === evidence.size) return;
+  const sums = new Map();
+  strongItems.forEach((it, k) => {
+    if (!real.has(ids[k])) return;
+    const e = normalize(it.print);
+    const sum = sums.get(ids[k]) || new Float32Array(e.length);
+    for (let d = 0; d < e.length; d++) sum[d] += e[d];
+    sums.set(ids[k], sum);
+  });
+  const centroids = [...sums.entries()].map(([id, sum]) => ({ id, c: normalize(sum) }));
+  strongItems.forEach((it, k) => {
+    if (!real.has(ids[k])) ids[k] = closest(normalize(it.print), centroids);
+  });
 }
 
 /** Lines too short for a voiceprint take the voice of the nearest Them line. */
@@ -256,7 +298,7 @@ function createEmbedder(modelPath, log = () => {}) {
 }
 
 module.exports = {
-  VOICE_THRESHOLD, LINK_THRESHOLD, MIN_VOICEPRINT_MS, WEAK_VOICEPRINT_MS, WEAK_THRESHOLD,
+  VOICE_THRESHOLD, LINK_THRESHOLD, MIN_VOICE_LINES, MIN_VOICE_MS, MIN_VOICEPRINT_MS, WEAK_VOICEPRINT_MS,
   TINY_VOICEPRINT_MS, TINY_WINDOW_MS,
   createVoiceTracker, clusterAll, carryIds, finalVoices, fillShortLines, displayLabel, createEmbedder, normalize,
 };

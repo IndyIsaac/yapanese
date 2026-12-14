@@ -85,8 +85,40 @@ test('a short (weak) voiceprint joins the closest voice instead of inventing a p
   const blurred = Float32Array.from(voice('a'), (x, i) => x + (i === 5 ? 0.6 : 0));
   assert.equal(t.assign(blurred, { weak: true }), 1);
   assert.equal(t.count(), 1);
-  // A weak print unlike everyone still starts a new voice.
-  assert.equal(t.assign(voice('c'), { weak: true }), 2);
+  // A weak print unlike everyone joins the closest voice too: one short line
+  // is not enough to introduce a new person.
+  assert.equal(t.assign(voice('c'), { weak: true }), 1);
+  assert.equal(t.count(), 1);
+  // The very first voice can still be weak.
+  assert.equal(createVoiceTracker().assign(voice('c'), { weak: true }), 1);
+});
+
+// Lines with times, for the evidence rule: strong lines are 2 s or longer.
+const line = (k, voiceId, ms = 3000) => ({ print: voice(k), voice: voiceId, startMs: 0, endMs: ms });
+
+test('finalVoices folds a voice heard in only one short sentence into the closest real voice', () => {
+  // The Dec 6 call: three people, six "speakers", the extra ones only ever said a line or two.
+  const items = [line('a', 1), line('b', 2), line('a', 1), line('b', 2),
+    { ...line('c', 3), print: Float32Array.from(voice('c'), (x, i) => x + BASE.b[i] * 0.6) }];
+  assert.deepEqual(finalVoices(items, 0.9), [1, 2, 1, 2, 2]);
+});
+
+test('finalVoices keeps a voice with two sentences, or one long one', () => {
+  const two = [line('a', 1), line('a', 1), line('c', 3), line('c', 3)];
+  assert.deepEqual(finalVoices(two, 0.9), [1, 1, 3, 3]);
+  const long = [line('a', 1), line('a', 1), line('c', 3, 9000)];
+  assert.deepEqual(finalVoices(long, 0.9), [1, 1, 3]);
+});
+
+test('finalVoices leaves voices alone when nobody has enough evidence yet', () => {
+  assert.deepEqual(finalVoices([line('a', 1), line('c', 2)], 0.9), [1, 2]);
+});
+
+test('finalVoices never makes a new person from a weak print', () => {
+  const items = [line('a', 1), line('a', 1), line('b', 2), line('b', 2),
+    { print: voice('c'), voice: 3, weak: true }];
+  const out = finalVoices(items, 0.9);
+  assert.ok(out[4] === 1 || out[4] === 2, `weak line got ${out[4]}`);
 });
 
 test('finalVoices regroups strong prints and attaches weak ones to the nearest group', () => {
@@ -115,8 +147,9 @@ test('finalVoices always gives a tiny print the closest group, however faint the
     { print: voice('b'), voice: 2 },
     { print: Float32Array.from(voice('b'), (x, i) => x + (i === 7 ? 3 : 0)), voice: 2, tiny: true },
     { print: voice('a'), voice: 1 },
+    { print: voice('b'), voice: 2 },
   ];
-  assert.deepEqual(finalVoices(items), [1, 2, 2, 1]);
+  assert.deepEqual(finalVoices(items), [1, 2, 2, 1, 2]);
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
