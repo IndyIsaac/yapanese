@@ -2,13 +2,20 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, nativeImage, screen,
+  desktopCapturer, Notification,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 const { store } = require('./store');
-const { transcribe } = require('./transcriber');
+const { transcribe, isNonSpeech } = require('./transcriber');
+const { createEngineManager } = require('./engines/manager');
+const { createLanguageController } = require('./engines/language');
+const { parseWordFixes, applyWordFixes } = require('./wordfixes');
+const { MODES, pickEngine } = require('./engines');
+const { deliverNotice } = require('./engines/notice');
+const { rotateLog } = require('./engines/qwen');
 const { pasteIntoFocusedApp, copyToClipboard } = require('./delivery');
 const { locate } = require('./tools');
 const setup = require('./setup');
@@ -17,6 +24,9 @@ const { makeTrayIcon } = require('./icon');
 const { log, redact, reset: resetLog, FILE: LOG_FILE } = require('./log');
 const hotkeysModule = require('./hotkeys');
 const recorderModule = require('./recorder');
+const whisper = require('./whisper');
+const meetingModule = require('./meeting');
+const speakers = require('./speakers');
 
 let mainWindow = null;
 let hud = null;
@@ -141,7 +151,7 @@ function createMainWindow() {
     minHeight: 480,
     show: false,
     backgroundColor: '#0b0b0c',
-    title: 'Yapanese',
+    title: app.isPackaged ? 'Yapanese' : 'Yapanese (test copy)',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
@@ -379,7 +389,9 @@ let retranscribing = 0;
  * them starts or finishes.
  */
 function reportBusy() {
-  updater.setBusy(state !== 'idle' || !!installing || retranscribing > 0);
+  // A meeting in progress counts too: an automatic update restarting the app
+  // would end the recording halfway through the call.
+  updater.setBusy(state !== 'idle' || !!installing || retranscribing > 0 || !!meeting);
 }
 
 function setState(next, detail = {}) {
@@ -485,15 +497,18 @@ let trayMenuReady = null;
 
 function updateTray() {
   if (!tray) return;
-  tray.setImage(makeTrayIcon(state));
+  tray.setImage(makeTrayIcon(meeting && state === 'idle' ? 'recording' : state));
   tray.setToolTip(
     !ready ? 'Yapanese — setup not finished'
+      : meeting?.phase === 'recording' ? 'Yapanese — transcribing a meeting'
+      : meeting?.phase === 'finishing' ? 'Yapanese — finishing the meeting transcript'
       : state === 'recording' ? 'Yapanese — recording'
       : state === 'transcribing' ? 'Yapanese — transcribing'
       : 'Yapanese'
   );
-  if (trayMenuReady !== ready) {
-    trayMenuReady = ready;
+  const menuKey = `${ready}|${meeting?.phase || 'off'}|${languageMode()}`;
+  if (trayMenuReady !== menuKey) {
+    trayMenuReady = menuKey;
     tray.setContextMenu(buildTrayMenu());
   }
 }
@@ -517,6 +532,27 @@ function buildTrayMenu() {
       click: toggleRecording,
     },
     ...(ready ? [] : [{ label: 'Finish setup…', click: () => showMainWindow('setup') }]),
+    {
+      label: meeting?.phase === 'recording' ? 'Stop meeting transcription'
+        : meeting?.phase === 'finishing' ? 'Finishing meeting transcript…'
+        : 'Start meeting transcription',
+      ...(meetingShortcut ? { accelerator: meetingShortcut } : {}),
+      enabled: ready && meeting?.phase !== 'finishing',
+      click: toggleMeeting,
+    },
+    { label: 'Show meeting panel', click: showMeetingPanel },
+    {
+      label: 'Language',
+      submenu: [
+        { label: 'English', type: 'radio', checked: languageMode() === 'en', click: () => language().set('en') },
+        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => language().set('th') },
+        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
+      ],
+    },
+    { label: 'Open meeting transcripts', click: () => {
+      fs.mkdirSync(meetingsDir(), { recursive: true });
+      shell.openPath(meetingsDir());
+    } },
     { type: 'separator' },
     { label: 'History', click: () => showMainWindow('history') },
     { label: 'Settings', click: () => showMainWindow('settings') },
@@ -530,6 +566,357 @@ function buildTray() {
   tray.on('click', () => showMainWindow(ready ? 'history' : 'setup'));
   updateTray();   // builds the menu for the current readiness
 }
+
+
+// ---------------------------------------------------------------- meeting mode
+
+/**
+ * Meeting mode records the microphone ("Me") and everything the computer plays
+ * ("Them") in a hidden window, and transcribes it in segments as the meeting
+ * goes. Separate from dictation: the two can run at the same time.
+ *
+ * meeting = { phase: 'starting' | 'recording' | 'finishing', session, window }
+ */
+let meeting = null;
+/** The last finished meeting, so the panel can keep showing it. */
+let lastMeeting = null;   // { session, entryId }
+
+/** The voiceprint model, loaded once. Missing on first use, it is downloaded in
+ *  the background and meetings label everyone "Them" until it arrives. */
+let voiceEmbedder = null;
+let voiceDownload = null;
+
+function voiceModelPath() {
+  return path.join(whisper.modelsDir(), setup.MODELS.speakers.file);
+}
+
+function ensureVoices() {
+  if (voiceEmbedder) return;
+  voiceEmbedder = speakers.createEmbedder(voiceModelPath(), log);
+  if (voiceEmbedder) { log('speakers: voiceprint model loaded'); return; }
+  if (voiceDownload || fs.existsSync(voiceModelPath())) return;
+  log('speakers: downloading the voiceprint model');
+  voiceDownload = setup.install({ extras: ['speakers'] }, { onLog: log })
+    .then((res) => {
+      log('speakers: download', res?.ok === false ? `failed — ${res.error}` : 'done');
+      voiceEmbedder = speakers.createEmbedder(voiceModelPath(), log);
+    })
+    .catch((err) => log('speakers: download failed —', err.message))
+    .finally(() => { voiceDownload = null; });
+}
+
+let meetingPanel = null;
+let panelExpandedHeight = 320;
+
+// The first of these that no other app has claimed becomes the shortcut.
+const MEETING_SHORTCUTS = ['Control+Alt+M', 'Control+Alt+Shift+M', 'Alt+Shift+M', 'Control+Alt+J'];
+let meetingShortcut = null;
+
+function registerMeetingShortcut() {
+  for (const combo of MEETING_SHORTCUTS) {
+    if (globalShortcut.register(combo, toggleMeeting)) {
+      meetingShortcut = combo;
+      log('meeting shortcut', combo, 'registered');
+      return;
+    }
+    log('meeting shortcut', combo, 'taken by another app');
+  }
+}
+
+function meetingSnapshot({ withLines = false } = {}) {
+  const phase = meeting?.phase || (lastMeeting ? 'saved' : 'off');
+  const snap = {
+    phase,
+    shortcut: meetingShortcut ? meetingShortcut.replace('Control', 'Ctrl').split('+') : null,
+    startedAt: meeting ? meeting.session.startedAt.getTime() : null,
+    filePath: (meeting || lastMeeting)?.session.filePath || null,
+  };
+  if (withLines) snap.lines = (meeting || lastMeeting)?.session.lines() || [];
+  return snap;
+}
+
+function broadcastMeeting() {
+  const snap = meetingSnapshot();
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:state', snap);
+  mainWindow?.webContents.send('meeting:state', snap);
+}
+
+function panelVisible() {
+  return !!meetingPanel && !meetingPanel.isDestroyed() && meetingPanel.isVisible();
+}
+
+/** Small window that floats over the call: start/stop and the live text.
+ *  Shown without taking focus, so the meeting app keeps the keyboard. */
+function showMeetingPanel() {
+  if (meetingPanel && !meetingPanel.isDestroyed()) {
+    meetingPanel.showInactive();
+    return;
+  }
+  const w = 380;
+  const h = panelExpandedHeight;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const saved = store.settings().meetingPanelPosition;
+  const at = saved ? clampToDisplay(saved.x, saved.y, w, h) : { x: wa.x + wa.width - w - 16, y: wa.y + 16 };
+  meetingPanel = new BrowserWindow({
+    width: w, height: h, x: at.x, y: at.y,
+    minWidth: 300, minHeight: 50,
+    frame: false,
+    resizable: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: '#0b0b0c',
+    title: 'Meeting · Yapanese',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  meetingPanel.setAlwaysOnTop(true, 'floating');
+  meetingPanel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  meetingPanel.once('ready-to-show', () => meetingPanel?.showInactive());
+  meetingPanel.on('moved', () => {
+    const [x, y] = meetingPanel.getPosition();
+    store.updateSettings({ meetingPanelPosition: { x, y } });
+  });
+  meetingPanel.on('closed', () => { meetingPanel = null; });
+  meetingPanel.loadFile(path.join(__dirname, '..', 'renderer', 'meeting-panel.html'));
+}
+
+ipcMain.handle('meeting:get', () => meetingSnapshot({ withLines: true }));
+ipcMain.handle('meeting:open-file', () => {
+  const file = (meeting || lastMeeting)?.session.filePath;
+  return file ? shell.openPath(file) : 'no transcript yet';
+});
+ipcMain.on('meeting-panel:hide', () => meetingPanel?.hide());
+
+/** "Speaker 2" -> "Sarah", during the meeting or after it. Afterwards the saved
+ *  file is rewritten by the session and the history entry follows it. */
+ipcMain.handle('meeting:rename', (_e, { voice, name }) => {
+  const target = meeting || lastMeeting;
+  if (!target) return [];
+  const lines = target.session.rename(voice, name);
+  if (!meeting && lastMeeting?.entryId) {
+    try {
+      store.updateEntry(lastMeeting.entryId, { text: fs.readFileSync(lastMeeting.session.filePath, 'utf8') });
+      mainWindow?.webContents.send('history:changed');
+    } catch (err) { log('meeting: rename could not update history —', err.message); }
+  }
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
+  return lines;
+});
+ipcMain.on('meeting-panel:compact', (_e, on) => {
+  if (!meetingPanel || meetingPanel.isDestroyed()) return;
+  const [w, h] = meetingPanel.getSize();
+  if (on) {
+    panelExpandedHeight = Math.max(h, 160);
+    meetingPanel.setSize(w, 52);
+  } else {
+    meetingPanel.setSize(w, panelExpandedHeight);
+  }
+});
+
+function meetingsDir() {
+  return path.join(app.getPath('documents'), 'Yapanese Meetings');
+}
+
+function setMeeting(next) {
+  meeting = next;
+  reportBusy();
+  updateTray();
+  broadcastMeeting();
+}
+
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: true });
+  if (onClick) n.on('click', onClick);
+  n.show();
+}
+
+/** A notice about the speech engines. A toast when the main window is up;
+ *  otherwise (the usual case: it lives in the tray) an OS notification.
+ *  Returns whether it was delivered. */
+function tellUser(kind, message) {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  return deliverNotice({
+    windowVisible: !!win && win.isVisible() && !win.isMinimized(),
+    toast: (k, m) => win.webContents.send('toast', { kind: k, message: m }),
+    osNotify: (m) => notify('Yapanese', m),
+    osSupported: Notification.isSupported(),
+  }, kind, message);
+}
+
+/** The speech engines (Parakeet / Qwen / Whisper), created on first use. */
+let engineManager = null;
+function engines() {
+  if (!engineManager) {
+    engineManager = createEngineManager({
+      getSettings: () => store.settings(),
+      setup,
+      log,
+      logPath: path.join(app.getPath('userData'), 'llama-server.log'),
+      notify: (message) => tellUser('warn', message),
+    });
+  }
+  return engineManager;
+}
+
+/**
+ * Dictation through the chosen engine. Whisper's own result already went
+ * through transcriber's cleanup; Parakeet's and Qwen's get the same checks
+ * here, so silence and noise-only audio come back as the same non-failures.
+ */
+async function dictate({ wavPath, durationSeconds, settings }) {
+  // Test affordance (see transcriber.transcribe): keeps the fake transcript.
+  if (process.env.YAPANESE_FAKE_TRANSCRIPT) return transcribe({ wavPath, durationSeconds, settings });
+  const res = await engines().currentEngine().transcribe({ wavPath, durationSeconds });
+  if (!res.ok || res.engine === 'whisper') return res;
+  const text = (res.text || '').trim();
+  if (!text) return { ok: false, error: 'No speech detected in that recording.', noSpeech: true, engine: res.engine };
+  if (isNonSpeech(text)) {
+    return { ok: false, error: 'No speech was found in that recording — only background noise.', engine: res.engine };
+  }
+  return { ok: true, text, elapsedMs: res.elapsedMs, engine: res.engine };
+}
+
+function toggleMeeting() {
+  if (!meeting) startMeeting();
+  else if (meeting.phase === 'recording' || meeting.phase === 'starting') stopMeeting();
+  showMeetingPanel();
+}
+
+function startMeeting() {
+  if (meeting || !ready) return;
+  ensureVoices();
+  const session = meetingModule.createSession({
+    outDir: meetingsDir(),
+    keepAudio: !!store.settings().keepAudio,
+    tempDir: path.join(app.getPath('userData'), 'meeting-segments'),
+    log,
+    onLines: (lines) => {
+      if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', lines);
+    },
+    // Chosen per segment, so a language-mode switch applies from the next one
+    // and one segment is never split across two engines.
+    transcribeSegment: async ({ wavPath, durationSeconds }) => {
+      const res = await engines().currentEngine().transcribe({ wavPath, durationSeconds, words: true });
+      log(`meeting: segment transcribed by ${res.engine || 'unknown'}${res.ok ? '' : ' (failed)'} in ${res.elapsedMs ?? '?'}ms`);
+      return res;
+    },
+    // Read each time, so a fix added mid-meeting applies from the next line.
+    fixText: (t) => applyWordFixes(t, parseWordFixes(store.settings().wordFixes)),
+    // Read at call time, so a model that finishes downloading mid-meeting is
+    // used from then on.
+    embedVoice: (samples) => (voiceEmbedder ? voiceEmbedder.embed(samples) : null),
+  });
+  const win = new BrowserWindow({
+    show: false,
+    skipTaskbar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Hidden windows are throttled by default, which would stall the audio.
+      backgroundThrottling: false,
+    },
+  });
+  lastMeeting = null;
+  setMeeting({ phase: 'starting', session, window: win });
+  showMeetingPanel();
+  log('meeting: starting —', session.filePath);
+  win.webContents.once('did-finish-load', () => {
+    win.webContents.send('meeting:start', { micDevice: store.settings().micDevice || null });
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'meeting.html'));
+}
+
+function stopMeeting() {
+  if (!meeting || meeting.phase === 'finishing') return;
+  setMeeting({ ...meeting, phase: 'finishing' });
+  log('meeting: stopping');
+  if (meeting.window && !meeting.window.isDestroyed()) {
+    meeting.window.webContents.send('meeting:stop');
+    // If the window never answers, finish with what has arrived.
+    meeting.stopTimer = setTimeout(() => finishMeeting(), 5000);
+  } else {
+    finishMeeting();
+  }
+}
+
+async function finishMeeting() {
+  const m = meeting;
+  if (!m || m.finished) return;
+  m.finished = true;
+  clearTimeout(m.stopTimer);
+  try { if (!m.window.isDestroyed()) m.window.destroy(); } catch {}
+
+  const result = await m.session.finish();
+  const durationMs = Date.now() - m.session.startedAt.getTime();
+  log('meeting: finished —', result.lineCount, 'lines,', result.segments, 'segments,',
+      result.failures, 'failed ->', result.filePath, result.audioDir ? `(audio kept in ${result.audioDir})` : '');
+
+  // Nothing said: no file, and the panel goes back to "off" rather than
+  // claiming something was saved.
+  lastMeeting = result.lineCount > 0 ? { session: m.session, entryId: null } : null;
+  if (!lastMeeting) {
+    try { fs.rmSync(result.filePath, { force: true }); } catch {}
+  }
+  if (result.lineCount > 0) {
+    lastMeeting.entryId = crypto.randomUUID();
+    store.addEntry({
+      id: lastMeeting.entryId,
+      startedAt: m.session.startedAt.toISOString(),
+      durationMs,
+      text: result.text,
+      delivered: 'saved',
+      kind: 'meeting',
+      filePath: result.filePath,
+    });
+    mainWindow?.webContents.send('history:changed');
+    // The final pass may have corrected who said what.
+    if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('meeting:lines', m.session.lines());
+    if (!panelVisible()) {
+      notify('Meeting transcript saved', path.basename(result.filePath),
+        () => shell.openPath(result.filePath));
+    }
+  } else {
+    notify('Meeting transcription stopped', result.failures
+      ? 'Nothing could be transcribed — check the log in Settings.'
+      : 'No speech was heard.');
+  }
+  setMeeting(null);
+}
+
+ipcMain.on('meeting:started', (_e, info) => {
+  if (!meeting) return;
+  log('meeting: recording —', JSON.stringify(info));
+  setMeeting({ ...meeting, phase: meeting.phase === 'finishing' ? 'finishing' : 'recording' });
+  // The panel shows that it is on; a notification is only worth it when one
+  // side could not be captured, because that changes what ends up written down.
+  if (!info.mic) notify('Meeting: your mic could not be opened', 'Only the call audio is being transcribed.');
+  else if (!info.system) notify('Meeting: call audio could not be captured', 'Only your mic is being transcribed.');
+});
+
+ipcMain.on('meeting:segment', (_e, { speaker, offsetMs, sampleRate, pcm, quiet }) => {
+  if (!meeting || meeting.finished) return;
+  const segment = { speaker, offsetMs, sampleRate, pcm: Buffer.from(pcm) };
+  // Too quiet to transcribe: kept only as levels for the speaker-bleed check.
+  if (quiet) meeting.session.addLevels(segment);
+  else meeting.session.addSegment(segment);
+});
+
+ipcMain.on('meeting:ended', () => finishMeeting());
+
+ipcMain.on('meeting:error', (_e, { message }) => {
+  log('meeting: error —', message);
+  notify('Meeting transcription failed', message);
+  if (meeting) finishMeeting();
+});
+
+ipcMain.handle('meeting:toggle', () => { toggleMeeting(); return meeting?.phase || 'off'; });
 
 // ---------------------------------------------------------------- pipeline
 
@@ -561,13 +948,13 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
       `${file.durationSeconds.toFixed(1)}s @`, sampleRate, 'Hz | peak =',
       (peak ?? 0).toFixed(4), '| rms =', (rms ?? 0).toFixed(5));
 
-  const result = await transcribe({
+  const result = await dictate({
     wavPath: file.path,
     durationSeconds: file.durationSeconds,
     settings,
   });
   if (result.command) log('command:', result.command);
-  log('transcribe ->', result.ok ? `ok in ${result.elapsedMs}ms: ${redact(result.text)}`
+  log(`transcribe [${result.engine || 'whisper'}] ->`, result.ok ? `ok in ${result.elapsedMs}ms: ${redact(result.text)}`
                                  : `error: ${result.error}`);
 
   if (!result.ok) {
@@ -594,6 +981,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     return;
   }
 
+  result.text = applyWordFixes(result.text, parseWordFixes(settings.wordFixes));
+
   // Written before delivery is attempted: a failed paste must never lose text.
   const entry = store.addEntry({
     id: crypto.randomUUID(),
@@ -603,7 +992,12 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     delivered: 'saved',
   });
 
-  // The transcript is safely in history now, so the audio has done its job.
+  // The transcript is safely in history now, so the audio has done its job,
+  // unless the user keeps recordings for checking a bad transcript later.
+  if (settings.keepAudio) {
+    const kept = recorderModule.keepCopy(file.path, path.join(app.getPath('documents'), 'Yapanese Recordings'), new Date(recordingStartedAt));
+    log(kept ? `recording kept: ${kept}` : 'recording could not be kept');
+  }
   recorderModule.discard(file.path);
 
   const delivery = settings.autoPaste
@@ -716,6 +1110,8 @@ function announceRecovered(added) {
 ipcMain.handle('settings:get', () => store.settings());
 
 ipcMain.handle('settings:set', (_e, patch) => {
+  // The mode changes through language:set, which also starts or stops the engine.
+  if ('languageMode' in patch) { patch = { ...patch }; delete patch.languageMode; }
   const next = store.updateSettings(patch);
   if ('combo' in patch) {
     const name = hotkeys?.setCombo(patch.combo);
@@ -768,7 +1164,7 @@ ipcMain.handle('history:transcribe', async (_e, id) => {
   reportBusy();
   let result;
   try {
-    result = await transcribe({
+    result = await dictate({
       wavPath: entry.audioPath,
       durationSeconds: (entry.durationMs || 0) / 1000,
       settings: store.settings(),
@@ -777,7 +1173,7 @@ ipcMain.handle('history:transcribe', async (_e, id) => {
     retranscribing--;
     reportBusy();
   }
-  log('history:transcribe ->', result.ok ? `ok: ${redact(result.text)}` : `error: ${result.error}`);
+  log(`history:transcribe [${result.engine || 'whisper'}] ->`, result.ok ? `ok: ${redact(result.text)}` : `error: ${result.error}`);
 
   if (!result.ok) {
     // Left as unfinished on purpose: the audio is still the only copy.
@@ -997,12 +1393,88 @@ ipcMain.handle('update:download', () => updater.download());
 ipcMain.handle('update:install', () => updater.install());
 
 /** Clicking the pill opens the transcript it is telling you about. */
+// ------------------------------------------------------------ language mode
+
+const languageMode = () => (MODES.includes(store.settings().languageMode) ? store.settings().languageMode : 'en');
+
+// Qwen's model alone is 2.5 GB; the llama runtime is extra. The runtime's size
+// depends on the GPU, which is detected once, so until then assume the small one.
+let llamaBytes = setup.RUNTIMES.llama.cpu.reduce((n, a) => n + a.bytes, 0);
+
+function qwenDownloadBytes() {
+  const p = setup.paths();
+  const modelThere = fs.existsSync(p.qwenModel) && fs.existsSync(p.qwenMmproj);
+  const runtimeThere = fs.existsSync(path.join(p.llamaDir, 'llama-server.exe'));
+  return (modelThere ? 0 : setup.MODELS.qwen.bytes) + (runtimeThere ? 0 : llamaBytes);
+}
+
+function sendLanguageState(st) {
+  hud?.webContents.send('language:state', st);
+  mainWindow?.webContents.send('language:state', st);
+  if (meetingPanel && !meetingPanel.isDestroyed()) meetingPanel.webContents.send('language:state', st);
+}
+
+let languageController = null;
+function language() {
+  if (!languageController) {
+    setup.runtimeAssets().then((a) => { llamaBytes = a.reduce((n, x) => n + x.bytes, 0); }).catch(() => {});
+    languageController = createLanguageController({
+      getMode: languageMode,
+      saveMode: (mode) => store.updateSettings({ languageMode: mode }),
+      installed: () => setup.installed(),
+      downloadTotal: qwenDownloadBytes,
+      // The Thai engine for the current mode: OpenThai when installed, else Qwen.
+      startQwen: () => {
+        const id = pickEngine({ languageMode: languageMode(), installed: setup.installed() });
+        if (id === 'openthai' || id === 'qwen') engines().warm(id);
+      },
+      stopQwen: () => Promise.all([engines().release('qwen'), engines().release('openthai')]),
+      warmEnglish: () => engines().warm(), // back from Thai: bring Parakeet up before the first dictation
+      // A Thai download waits for the slot (e.g. a background Parakeet
+      // download) rather than failing the user's switch.
+      runInstall: (opts, onProgress, signal) => withInstallSlot((controller) => {
+        // Switching back to English aborts this download. It may still be
+        // waiting for the slot: then it never starts.
+        if (signal?.aborted) return { ok: false, error: 'cancelled' };
+        signal?.addEventListener('abort', () => controller.abort(), { once: true });
+        return setup.install(opts, { signal: controller.signal, onLog: log, onProgress });
+      }),
+      notify: (kind, message) => tellUser(kind, message),
+      log,
+      broadcast: sendLanguageState,
+      onChange: () => { trayMenuReady = null; updateTray(); },
+    });
+  }
+  return languageController;
+}
+
+ipcMain.handle('language:get', () => language().state());
+ipcMain.handle('language:set', (_e, mode) => language().set(mode));
+ipcMain.handle('language:toggle', (_e, which) => language().toggle(which));   // the EN / TH chips
+ipcMain.handle('language:cycle', () => language().cycle());                   // the HUD badge
+
 ipcMain.on('hud:open', () => showMainWindow('history'));
 
 // ------------------------------------------------------------------ setup
 
 /** The install in flight, so the Cancel button has something to pull. */
 let installing = null;
+let installingDone = Promise.resolve();
+
+/** Run `fn` holding the one install slot, waiting its turn if another
+ *  install (say the background Parakeet download) has it. Setting the slot
+ *  straight after the wait, with no await between, is what keeps two waiters
+ *  from both getting it. */
+async function withInstallSlot(fn) {
+  while (installing) await installingDone;
+  const controller = new AbortController();
+  let release;
+  installing = controller;
+  installingDone = new Promise((r) => { release = r; });
+  reportBusy();
+  try { return await fn(controller); }
+  finally { installing = null; reportBusy(); release(); }
+}
 
 // Goes through refreshReadiness so that prerequisites installed by hand,
 // while the app was already running, lift the gate on the next look.
@@ -1011,10 +1483,7 @@ ipcMain.handle('setup:inspect', () => refreshReadiness());
 ipcMain.handle('setup:install', async (_e, choice) => {
   if (installing) return { ok: false, error: 'An install is already running.' };
 
-  const controller = new AbortController();
-  installing = controller;
-  reportBusy();
-  try {
+  const out = await withInstallSlot(async (controller) => {
     const res = await setup.install(choice, {
       signal: controller.signal,
       onLog: (line) => log(line),
@@ -1025,11 +1494,38 @@ ipcMain.handle('setup:install', async (_e, choice) => {
     // This is also what lifts the recording gate, so a finished setup works
     // immediately instead of needing a restart.
     return { ...res, state: await refreshReadiness() };
-  } finally {
-    installing = null;
-    reportBusy();
-  }
+  });
+  // A first-run install used to leave Parakeet and Thai mode until the next
+  // launch. The slot is free now, so they can start at once.
+  if (out.ok !== false && out.state?.ready) startEngines();
+  return out;
 });
+
+// Parakeet is the preferred English engine but never a requirement: Whisper
+// serves until it arrives. Fetched quietly at launch, never prompting and never
+// blocking. It takes the same `installing` slot as a user-run install, so the
+// two cannot write the same .partial and the updater sees the app as busy.
+function ensureParakeet() {
+  if (installing || setup.installed().parakeet) return;
+  log('parakeet: downloading the English model in the background');
+  withInstallSlot((controller) => setup.install({ extras: ['parakeet'] }, { signal: controller.signal, onLog: log }))
+    .then((res) => {
+      log('parakeet: download', res?.ok === false ? `failed — ${res.error}` : 'done');
+      // Warm it now so the first dictation after a late install is not cold.
+      if (res?.ok !== false && languageMode() === 'en') engines().warm();
+    })
+    .catch((err) => log('parakeet: download failed —', err.message));
+}
+
+/** Everything the speech engines need once setup is complete: the background
+ *  Parakeet download, Parakeet's model load (English mode only: it is about
+ *  1 GB of RAM Thai mode does not use), and Thai mode's Qwen or its
+ *  unfinished download. Safe to call again. */
+function startEngines() {
+  ensureParakeet();
+  if (languageMode() === 'en') engines().warm();
+  language().resume();
+}
 
 ipcMain.handle('setup:cancel', () => {
   installing?.abort();
@@ -1052,6 +1548,9 @@ ipcMain.handle('setup:cancel', () => {
 // setIcon, which still showed the Electron logo. Packaging is the only fix,
 // and there the executable carries the icon itself. Must match build.appId.
 if (app.isPackaged) app.setAppUserModelId('dev.yapanese.app');
+// Running from source: its own taskbar identity, so it shows the Yapanese icon
+// and is not mistaken for the installed copy.
+else app.setAppUserModelId('dev.yapanese.app.test');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -1073,12 +1572,25 @@ if (!app.requestSingleInstanceLock()) {
       log('permission requested:', permission, '->', granted ? 'granted' : 'denied');
       callback(granted);
     });
+    // Meeting mode asks for the screen only to get Windows loopback audio —
+    // what the computer is playing, i.e. the other people on the call.
+    session.defaultSession.setDisplayMediaRequestHandler((_req, callback) => {
+      desktopCapturer.getSources({ types: ['screen'] })
+        .then((sources) => callback({ video: sources[0], audio: 'loopback' }))
+        .catch((err) => { log('meeting: no screen source —', err.message); callback({}); });
+    });
     session.defaultSession.setPermissionCheckHandler((wc, permission) =>
       permission === 'media' || permission === 'audioCapture');
 
     createMainWindow();
     createHud();
     buildTray();
+
+    registerMeetingShortcut();
+    // Fetch the voiceprint model ahead of the first meeting rather than during it.
+    setTimeout(() => { if (ready) ensureVoices(); }, 5000);
+    trayMenuReady = null;   // rebuild so the menu shows the shortcut
+    updateTray();
 
     // The pill is meant to be there before the first shortcut is pressed —
     // its job is to tell you the app is alive and listening, which it cannot
@@ -1112,8 +1624,17 @@ if (!app.requestSingleInstanceLock()) {
     // their focus mid-sentence.
     const quietRelaunch = updater.consumeQuietRelaunch();
     if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
+    rotateLog(path.join(app.getPath('userData'), 'llama-server.log')); // it only ever grew
+    if (state0.ready) startEngines();
     if (!state0.ready) showMainWindow('setup');
     else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
+
+    // Test hook (tools/test-meeting-e2e.js): run a meeting for N seconds.
+    const testSeconds = Number(process.env.YAPANESE_MEETING_TEST_SECONDS || 0);
+    if (testSeconds > 0 && state0.ready) {
+      startMeeting();
+      setTimeout(stopMeeting, testSeconds * 1000);
+    }
 
     const res = await setupHotkeys();
     if (!res.ok) {
@@ -1143,6 +1664,7 @@ if (!app.requestSingleInstanceLock()) {
     stopHudDrag();
     updater.stop();
     hotkeys?.stop();
+    engineManager?.close().catch(() => {});
     // Quitting mid-recording keeps the audio and closes the file properly, so
     // it comes back as a clean recovery rather than a repaired one.
     if (recording?.isOpen()) {

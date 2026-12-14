@@ -16,12 +16,15 @@ const DEFAULT_SETTINGS = {
   combo: 'ctrl+win',          // see hotkeys.js COMBOS
   autoPaste: true,
   launchAtLogin: false,
+  wordFixes: '',              // "heard = write" per line, applied to every transcript (wordfixes.js)
+  keepAudio: false,          // keep meeting and dictation audio, for replaying them (tools/replay-meeting.js)
   autoDownloadUpdates: false, // off: a download waits for the user to ask
   speed: 'balanced',          // 'accurate' | 'balanced' | 'fast'
   vad: true,                  // discard non-speech before transcribing
   showIndicator: true,        // keep the dictation pill on screen when idle
   hudPosition: null,          // {x, y} once the user has dragged it somewhere
   language: 'en',
+  languageMode: 'en',         // 'en' | 'th' | 'th-en' (both) — which speech engine serves dictation and meetings
   threads: 0,                 // 0 = derive from CPU count
   model: '',                  // '' = the preset's model
   whisperPath: '',            // '' = resolve from PATH / LOCALAPPDATA

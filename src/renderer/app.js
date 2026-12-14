@@ -240,6 +240,8 @@ function renderSettings() {
   el('vad').checked = settings.vad !== false;
   el('autopaste').checked = !!settings.autoPaste;
   el('autostart').checked = !!settings.launchAtLogin;
+  el('keep-audio').checked = !!settings.keepAudio;
+  if (document.activeElement !== el('word-fixes')) el('word-fixes').value = settings.wordFixes || '';
   el('autoupdate').checked = !!settings.autoDownloadUpdates;
   el('indicator').checked = settings.showIndicator !== false;
   el('indicator-pos').textContent = settings.hudPosition
@@ -267,6 +269,25 @@ async function renderDiagnostics() {
   `;
 }
 
+function renderLanguage(st) {
+  for (const b of el('language').querySelectorAll('button')) {
+    const lit = b.dataset.lang === 'en' ? st.mode !== 'th' : st.mode !== 'en';
+    b.setAttribute('aria-pressed', String(lit));
+  }
+  const line = el('language-progress');
+  const dl = st.downloading;
+  const mb = (n) => `${Math.round(n / 1048576)} MB`;
+  line.hidden = !(dl || (st.error && st.mode !== 'en'));
+  line.textContent = dl
+    ? `Downloading the Thai model: ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}% (${mb(dl.received)} of ${mb(dl.total)}). The standard model is used until it finishes.`
+    : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH to try the download again.` : '';
+}
+for (const b of el('language').querySelectorAll('button')) {
+  b.addEventListener('click', async () => renderLanguage(await api.toggleLanguage(b.dataset.lang)));
+}
+api.on('language:state', renderLanguage);
+api.getLanguage().then(renderLanguage);
+
 el('speed').addEventListener('change', async (e) => {
   settings = await api.setSettings({ speed: e.target.value });
 });
@@ -289,6 +310,21 @@ el('autopaste').addEventListener('change', async (e) => {
 el('autostart').addEventListener('change', async (e) => {
   settings = await api.setSettings({ launchAtLogin: e.target.checked });
 });
+el('keep-audio').addEventListener('change', async (e) => {
+  settings = await api.setSettings({ keepAudio: e.target.checked });
+});
+// Saved as typed (after a short pause) and when the box loses focus, so a fix
+// applies to the very next dictation without a Save button.
+let wordFixesTimer = null;
+const saveWordFixes = async () => {
+  clearTimeout(wordFixesTimer);
+  settings = await api.setSettings({ wordFixes: el('word-fixes').value });
+};
+el('word-fixes').addEventListener('input', () => {
+  clearTimeout(wordFixesTimer);
+  wordFixesTimer = setTimeout(saveWordFixes, 600);
+});
+el('word-fixes').addEventListener('blur', saveWordFixes);
 el('autoupdate').addEventListener('change', async (e) => {
   settings = await api.setSettings({ autoDownloadUpdates: e.target.checked });
 });
@@ -701,6 +737,20 @@ function applyReadiness({ ready }) {
 }
 
 recordBtn.addEventListener('click', () => api.toggleRecording());
+
+// Meeting mode: the button starts and stops it; the floating panel shows it.
+const meetingBtn = el('meeting-btn');
+function renderMeeting({ phase, shortcut }) {
+  meetingBtn.title = `Transcribe a meeting${shortcut ? ` (${shortcut.join('+')})` : ''}`;
+  el('meeting-label').textContent = phase === 'recording' || phase === 'starting' ? 'Stop meeting'
+    : phase === 'finishing' ? 'Saving…'
+    : 'Meeting';
+  meetingBtn.disabled = phase === 'finishing';
+  meetingBtn.classList.toggle('btn-primary', phase === 'recording');
+}
+meetingBtn.addEventListener('click', () => api.toggleMeeting());
+api.on('meeting:state', renderMeeting);
+api.getMeeting().then(renderMeeting);
 
 // ------------------------------------------------------------------- nav
 

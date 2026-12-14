@@ -49,6 +49,9 @@ you were already using.
 | **Searchable history** | Every transcript is saved locally *before* delivery, so a failed paste is an inconvenience, never a lost thought. |
 | **Ignores the room** | Voice activity detection discards background noise, so a desk or webcam mic doesn't produce invented sentences. |
 | **Uses your GPU** | Runs on CUDA when a compatible whisper.cpp build is present, otherwise CPU. |
+| **Meeting mode** | Transcribes any call (Meet, Zoom, Teams…) on your machine, with no bot in the call. Your mic is "Me", the call is told apart by voice into Speaker 1, 2… which you can rename. Saved to `Documents\Yapanese Meetings`. |
+| **English, Thai, or both** | `EN`, `TH`, or both on for Thai and English mixed in one sentence. Switch from the pill, the meeting panel, the tray or Settings. |
+| **Word fixes** | Your own "heard = write" list for names and brands a model keeps spelling the way they sound. |
 
 <br>
 
@@ -99,7 +102,9 @@ It picks the NVIDIA build if it finds a suitable card and the CPU build
 otherwise, and you can override that. Everything it downloads is pinned to a
 published release and checked against a SHA-256 before it is installed.
 
-After that, the app makes no network requests at all.
+After that, the app only goes online to fetch a model the first time a
+feature needs it (below), and to check for updates if you let it. Your audio
+and transcripts never leave the machine.
 
 <details>
 <summary>Or build it from source</summary>
@@ -125,6 +130,9 @@ does not have this problem.
 | **whisper.cpp** | 8 MB · CPU<br>640 MB · CUDA | The program that transcribes. Lands in `%LOCALAPPDATA%\yap\bin`. |
 | **Speech model** | 547 MB | `large-v3-turbo-q5_0`. Lands in `%LOCALAPPDATA%\yap\models`. |
 | **Voice detection** | 865 KB | Silero, so room noise never becomes invented text. |
+| **English engine** | 661 MB | NVIDIA Parakeet TDT 0.6B v2 (int8), fetched in the background. Faster and more accurate English than Whisper; Whisper covers until it lands. |
+| **Speaker voices** | 40 MB | TitaNet-small, fetched the first time you start a meeting. |
+| **Thai engine** | 2.5 GB + runtime | Qwen3-ASR 1.7B through llama.cpp, fetched only when you first turn Thai on. |
 
 The CUDA build is large because it carries NVIDIA's own libraries, and worth
 it: 2.0 s becomes 0.8 s on the clip in the table above. Its first run pays a
@@ -168,6 +176,11 @@ Default shortcut is **Ctrl + Win**, changeable in Settings.
 | **Hold** | Records while held, transcribes on release |
 | **Double tap** | Locks recording on indefinitely |
 | **Tap** while locked | Stops and transcribes |
+| **Ctrl + Alt + M** | Starts or stops a meeting transcript |
+
+Click the `EN` badge on the dictation pill to cycle English → Thai → both
+(`E+T`). Use English-only when you speak only English: it is the most
+accurate. Turn on both when you mix the two, even inside one sentence.
 
 ## How it works
 
@@ -303,6 +316,13 @@ can act on.
 - **Accuracy depends on your microphone.** A far-field webcam mic works — that
   is what the demo was recorded with — but a close mic is better, as with any
   speech recognition.
+- **Meeting speakers are told apart by voice, not by name.** Someone who only
+  says a word or two in a whole call is folded into the closest voice. With
+  laptop speakers rather than headphones, some of the call leaks into your
+  mic; those lines are removed by sound level and listed at the end of the
+  transcript so you can check them.
+- **Thai writes numbers as words** (หนึ่งพัน, not 1,000), and brand or place
+  names may come out the way they sound. Word fixes cover the ones you use.
 
 ## Contributing
 

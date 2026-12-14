@@ -131,5 +131,19 @@ const seconds = (n) => Buffer.alloc(RATE * 2 * n);   // n seconds of silence, 16
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// keepCopy: a dictation kept for replaying (Settings > Keep recordings) is
+// copied out, named after when it started, and the original is untouched.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-keep-'));
+  const src = path.join(dir, 'rec.wav');
+  fs.writeFileSync(src, Buffer.from('RIFFdata'));
+  const out = recorder.keepCopy(src, path.join(dir, 'kept'), new Date(2026, 11, 14, 19, 41, 58));
+  check('keepCopy names the copy after the start time', path.basename(out), '2026-12-14 194158 Dictation.wav');
+  check('keepCopy copies the bytes', fs.readFileSync(out).toString(), 'RIFFdata');
+  check('keepCopy leaves the original', fs.existsSync(src), true);
+  check('keepCopy returns null and does not throw when the source is gone', recorder.keepCopy(path.join(dir, 'gone.wav'), path.join(dir, 'kept'), new Date()), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(failures === 0 ? '\nall recorder tests passed' : `\n${failures} FAILING`);
 process.exit(failures === 0 ? 0 : 1);

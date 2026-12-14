@@ -80,6 +80,16 @@ const MODELS = {
     required: true,
     repo: 'ggml-org/whisper-vad',
   },
+  speakers: {
+    id: 'speakers',
+    label: 'Speaker voices model',
+    note: 'TitaNet-small. Tells the other people on a call apart in meeting mode. Downloaded by itself the first time it is needed.',
+    file: 'nemo_en_titanet_small.onnx',
+    bytes: 40257283,
+    sha256: 'ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e',
+    required: false,
+    repo: 'csukuangfj/speaker-embedding-models',
+  },
   fast: {
     id: 'fast',
     label: 'Fast model',
@@ -91,8 +101,122 @@ const MODELS = {
   },
 };
 
-const modelUrl = (model) =>
-  `https://huggingface.co/${model.repo || 'ggerganov/whisper.cpp'}/resolve/main/${model.file}`;
+// Engines for language modes. Each is a folder of files rather than one file,
+// so they sit apart from MODELS' single-file entries above. Sizes and digests
+// are from the Hugging Face tree API (lfs.oid is the sha256); tokens.txt is not
+// an LFS file, so its digest was computed from the downloaded bytes.
+MODELS.parakeet = {
+  id: 'parakeet',
+  label: 'Parakeet English model',
+  note: 'NVIDIA Parakeet TDT 0.6B v2, int8. A faster, more accurate English engine than Whisper. Downloaded in the background.',
+  dir: 'parakeet-tdt-0.6b-v2-int8',
+  repo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
+  files: [
+    { name: 'encoder.int8.onnx', bytes: 652282309, sha256: '92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b' },
+    { name: 'decoder.int8.onnx', bytes: 7257753, sha256: '4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41' },
+    { name: 'joiner.int8.onnx', bytes: 1739080, sha256: '77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428' },
+    { name: 'tokens.txt', bytes: 9384, sha256: 'ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d' },
+  ],
+  required: false,
+};
+MODELS.parakeet.bytes = MODELS.parakeet.files.reduce((n, f) => n + f.bytes, 0);
+
+MODELS.qwen = {
+  id: 'qwen',
+  label: 'Qwen3-ASR Thai model',
+  note: 'Qwen3-ASR 1.7B, Q8_0, run through llama.cpp. Used for Thai and mixed Thai/English. Large, so only fetched when Thai mode is turned on.',
+  dir: 'qwen3-asr-1.7b',
+  repo: 'ggml-org/Qwen3-ASR-1.7B-GGUF',
+  files: [
+    { name: 'Qwen3-ASR-1.7B-Q8_0.gguf', bytes: 2165035232, sha256: 'cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d' },
+    { name: 'mmproj-Qwen3-ASR-1.7B-Q8_0.gguf', bytes: 355709376, sha256: '24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883' },
+  ],
+  required: false,
+};
+MODELS.qwen.bytes = MODELS.qwen.files.reduce((n, f) => n + f.bytes, 0);
+
+/**
+ * OpenThai2.1 (iApp's Thai Whisper fine-tune), ggml q5_0, served by
+ * whisper-server.exe. Installed by hand on this PC only: there is no download
+ * source yet, so it has no `url`/`repo`, is flagged `local`, and install()
+ * skips it. installed().openthai needs the model here AND whisper-server.exe
+ * in the whisper bin folder.
+ */
+MODELS.openthai = {
+  id: 'openthai',
+  label: 'OpenThai Thai model',
+  note: 'OpenThai2.1 (q5_0), run through whisper-server. Thai and mixed Thai/English. Placed by hand; no download yet.',
+  dir: 'openthai21',
+  local: true,
+  files: [
+    { name: 'openthai21-q5_0.bin', bytes: 574041195, sha256: 'a57070776024fcb44f0c74dada367f78ca52fa23b1b7f3ba7e53efef867226b7' },
+  ],
+  required: false,
+};
+MODELS.openthai.bytes = MODELS.openthai.files.reduce((n, f) => n + f.bytes, 0);
+
+/** llama.cpp, for Qwen. Pinned like everything else; digests are the GitHub
+ *  release API's per-asset `digest`. CUDA needs the cudart zip too, unpacked
+ *  into the same folder. */
+const LLAMA_RELEASE = 'b12560';
+const RUNTIMES = {
+  llama: {
+    tag: LLAMA_RELEASE,
+    cuda: [
+      { file: 'llama-b12560-bin-win-cuda-12.4-x64.zip', bytes: 357806334, sha256: '0ecba962fab4759a181ac3c0eea1435f60aaafe4beeb66b88b0ba0f982731043' },
+      { file: 'cudart-llama-bin-win-cuda-12.4-x64.zip', bytes: 391443627, sha256: '8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6' },
+    ],
+    cpu: [
+      { file: 'llama-b12560-bin-win-cpu-x64.zip', bytes: 24876303, sha256: 'f07cda17978b8e8a1e5014f877ef44b895297820509782c41fd3e46fd12f87d0' },
+    ],
+  },
+};
+
+const llamaUrl = (file) =>
+  `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_RELEASE}/${file}`;
+
+/** The zips to fetch for this machine: CUDA build on NVIDIA, CPU otherwise. */
+async function runtimeAssets(gpu) {
+  const g = gpu || await detectGpu();
+  return g.nvidia ? RUNTIMES.llama.cuda : RUNTIMES.llama.cpu;
+}
+
+const yapDir = () => path.join(whisper.modelsDir(), '..');
+const llamaDir = () => path.join(yapDir(), 'llama');
+const whisperBinDir = () => path.join(yapDir(), 'bin');
+const llamaServer = () => path.join(llamaDir(), 'llama-server.exe');
+
+const modelUrl = (model, file = model.file) =>
+  `https://huggingface.co/${model.repo || 'ggerganov/whisper.cpp'}/resolve/main/${file}`;
+
+/** Where the engines look. Pure path math: nothing is created or checked. */
+function paths() {
+  const models = whisper.modelsDir();
+  return {
+    parakeetDir: path.join(models, MODELS.parakeet.dir),
+    qwenModel: path.join(models, MODELS.qwen.dir, MODELS.qwen.files[0].name),
+    qwenMmproj: path.join(models, MODELS.qwen.dir, MODELS.qwen.files[1].name),
+    llamaDir: llamaDir(),
+    openthaiModel: path.join(models, MODELS.openthai.dir, MODELS.openthai.files[0].name),
+    whisperBinDir: whisperBinDir(),
+    vadModel: path.join(models, whisper.VAD_MODEL),
+  };
+}
+
+/** Size check only — cheap enough to call on every settings change. Hashes
+ *  were verified when the files were put in place. */
+function folderInstalled(model) {
+  const dir = path.join(whisper.modelsDir(), model.dir);
+  return model.files.every((f) => isInstalled(f, path.join(dir, f.name)));
+}
+
+function installed() {
+  return {
+    parakeet: folderInstalled(MODELS.parakeet),
+    qwen: folderInstalled(MODELS.qwen) && fs.existsSync(llamaServer()),
+    openthai: folderInstalled(MODELS.openthai) && fs.existsSync(path.join(whisperBinDir(), 'whisper-server.exe')),
+  };
+}
 
 /** Written beside the binaries so a later install knows what the last one put
  *  there. Switching CPU <-> CUDA has to remove the old DLLs: whisper-cli
@@ -106,7 +230,7 @@ function readManifest() {
 }
 
 function modelPath(model) {
-  return path.join(whisper.modelsDir(), model.file);
+  return path.join(whisper.modelsDir(), model.file || model.dir);
 }
 
 function isInstalled(entry, file) {
@@ -157,7 +281,9 @@ async function inspect() {
   const gpu = await detectGpu();
   const recommended = gpu.nvidia ? 'cuda' : 'cpu';
 
-  const models = Object.values(MODELS).map((m) => ({
+  // Folder models (Parakeet, Qwen) are not first-run choices: Parakeet arrives
+  // by itself and Qwen only when Thai mode is turned on. See installed().
+  const models = Object.values(MODELS).filter((m) => !m.files).map((m) => ({
     id: m.id,
     label: m.label,
     note: m.note,
@@ -245,7 +371,100 @@ async function installEngine(engine, { onProgress, signal, onLog }) {
   }
 }
 
+let downloadFile = download;
+
+async function installFolder(model, { onProgress, signal }) {
+  const dir = path.join(whisper.modelsDir(), model.dir);
+  let done = 0;
+  for (const f of model.files) {
+    const dest = path.join(dir, f.name);
+    const base = done;
+    // download() fetches to a .partial and renames only after size and sha256
+    // pass, so a file is either complete or absent.
+    const res = await downloadFile({
+      url: modelUrl(model, f.name),
+      dest,
+      bytes: f.bytes,
+      sha256: f.sha256,
+      allow: HUGGINGFACE,
+      signal,
+      onProgress: ({ received }) =>
+        onProgress({ phase: 'download', received: base + received, total: model.bytes }),
+    });
+    if (!res.ok) return res;
+    done += f.bytes;
+  }
+  return { ok: true };
+}
+
+/**
+ * Unpack the llama.cpp zips into a staging folder and swap it in only when
+ * every one has been verified and extracted, so a half-finished install never
+ * leaves a llama-server.exe without its DLLs.
+ */
+async function installLlama({ onProgress, signal, onLog, gpu }) {
+  const assets = await runtimeAssets(gpu);
+  const total = assets.reduce((n, a) => n + a.bytes, 0);
+  const staging = `${llamaDir()}.staging`;
+  const zips = [];
+  fs.rmSync(staging, { recursive: true, force: true });
+
+  try {
+    let done = 0;
+    for (const a of assets) {
+      const zip = path.join(os.tmpdir(), `yapanese-${a.file}`);
+      zips.push(zip);
+      const base = done;
+      const got = await downloadFile({
+        url: llamaUrl(a.file),
+        dest: zip,
+        bytes: a.bytes,
+        sha256: a.sha256,
+        allow: GITHUB,
+        signal,
+        onProgress: ({ received }) =>
+          onProgress({ phase: 'download', received: base + received, total }),
+      });
+      if (!got.ok) return got;
+      done += a.bytes;
+    }
+
+    onProgress({ phase: 'install', received: 0, total });
+    for (const zip of zips) {
+      await extract({
+        zipPath: zip,
+        destDir: staging,
+        pick: (name) => path.basename(name),
+        onFile: (name) => onLog?.(`unpacked ${name}`),
+      });
+    }
+    if (!fs.existsSync(path.join(staging, 'llama-server.exe'))) {
+      return { ok: false, error: 'the llama.cpp download did not contain llama-server.exe' };
+    }
+    // Old install aside first, so a failure (a locked file on Windows) leaves
+    // it recoverable instead of half-deleted.
+    const old = `${llamaDir()}.old`;
+    fs.rmSync(old, { recursive: true, force: true });
+    const hadOld = fs.existsSync(llamaDir());
+    if (hadOld) fs.renameSync(llamaDir(), old);
+    try {
+      fs.renameSync(staging, llamaDir());
+    } catch (err) {
+      if (hadOld) fs.renameSync(old, llamaDir());
+      throw err;
+    }
+    fs.rmSync(old, { recursive: true, force: true });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+    for (const zip of zips) fs.rm(zip, { force: true }, () => {});
+  }
+}
+
 function installModel(model, { onProgress, signal }) {
+  if (model.files) return installFolder(model, { onProgress, signal });
   return download({
     url: modelUrl(model),
     dest: modelPath(model),
@@ -277,12 +496,22 @@ async function install({ engine = null, extras = [] } = {}, { onProgress, signal
     });
   }
   for (const model of Object.values(MODELS)) {
+    if (model.local) continue;   // placed by hand, nothing to fetch
     if (!model.required && !extras.includes(model.id)) continue;
-    if (isInstalled(model, modelPath(model))) continue;
+    if (model.files ? folderInstalled(model) : isInstalled(model, modelPath(model))) continue;
     steps.push({
       id: model.id,
       label: model.label,
       run: (hooks) => installModel(model, hooks),
+    });
+  }
+
+  // Qwen is the model plus the runtime that serves it; either may be missing.
+  if (extras.includes('qwen') && !fs.existsSync(llamaServer())) {
+    steps.push({
+      id: 'llama',
+      label: 'llama.cpp runtime',
+      run: (hooks) => installLlama(hooks),
     });
   }
 
@@ -317,5 +546,9 @@ async function install({ engine = null, extras = [] } = {}, { onProgress, signal
 }
 
 module.exports = {
-  inspect, install, detectGpu, ENGINES, MODELS, WHISPER_RELEASE, MANIFEST,
+  inspect, install, installed, paths, runtimeAssets, detectGpu,
+  // Test seams: download is injectable, and the installers are callable directly.
+  __setDownload: (fn) => { downloadFile = fn || download; },
+  __installFolder: installFolder, __installLlama: installLlama,
+  ENGINES, MODELS, RUNTIMES, WHISPER_RELEASE, MANIFEST,
 };

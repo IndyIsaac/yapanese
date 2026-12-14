@@ -51,9 +51,29 @@ contextBridge.exposeInMainWorld('yapanese', {
   sendError: (message) => ipcRenderer.send('capture:error', { message }),
   sendLevel: (level) => ipcRenderer.send('capture:level', level),
 
+  // meeting capture (meeting window only)
+  meetingSegment: (payload) => ipcRenderer.send('meeting:segment', payload),
+  meetingStarted: (info) => ipcRenderer.send('meeting:started', info),
+  meetingEnded: () => ipcRenderer.send('meeting:ended'),
+  meetingError: (message) => ipcRenderer.send('meeting:error', { message }),
+
+  // meeting mode controls (panel and main window)
+  toggleMeeting: () => ipcRenderer.invoke('meeting:toggle'),
+  getMeeting: () => ipcRenderer.invoke('meeting:get'),
+  meetingOpenFile: () => ipcRenderer.invoke('meeting:open-file'),
+  meetingRename: (voice, name) => ipcRenderer.invoke('meeting:rename', { voice, name }),
+  meetingPanelCompact: (on) => ipcRenderer.send('meeting-panel:compact', on),
+  meetingPanelHide: () => ipcRenderer.send('meeting-panel:hide'),
+
+  // language mode (every window): 'en' | 'th' | 'th-en' (both). toggle('en'|'th') flips one chip, cycle() steps the badge.
+  getLanguage: () => ipcRenderer.invoke('language:get'),
+  setLanguage: (mode) => ipcRenderer.invoke('language:set', mode),
+  toggleLanguage: (which) => ipcRenderer.invoke('language:toggle', which),
+  cycleLanguage: () => ipcRenderer.invoke('language:cycle'),
+
   // events
   on: (channel, handler) => {
-    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status'];
+    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines', 'language:state'];
     if (!allowed.includes(channel)) return () => {};
     const wrapped = (_e, payload) => handler(payload);
     ipcRenderer.on(channel, wrapped);

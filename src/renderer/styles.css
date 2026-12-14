@@ -286,6 +286,22 @@ kbd {
 /* Allowed to shrink. A microphone whose Windows name runs to sixty
    characters would otherwise push the control wider than the panel. */
 .field .control { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* A field whose control needs the full width (the word fixes list). */
+.field.stacked { flex-direction: column; align-items: stretch; gap: 10px; }
+.field textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font: inherit; font-size: 13px; line-height: 1.6;
+  padding: 8px 10px;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+.field textarea::placeholder { color: var(--text-3); }
+.field textarea:focus { border-color: var(--accent); background: var(--surface); outline: none; }
 
 select, .hotkey-input {
   appearance: none;
@@ -653,3 +669,12 @@ select:focus { border-color: var(--accent); outline: none; }
   color: var(--text-2);
   word-break: break-all;
 }
+
+/* EN / TH language chips (Settings): each toggles; both lit = mixed. */
+.chips { display: inline-flex; gap: 6px; }
+.chips button {
+  height: 28px; min-width: 44px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+  background: var(--surface-2); color: var(--text-3); border: 1px solid var(--line);
+}
+.chips button:hover { color: var(--text); }
+.chips button[aria-pressed='true'] { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }

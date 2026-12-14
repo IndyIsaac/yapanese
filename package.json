@@ -20,6 +20,7 @@
   "dependencies": {
     "@fontsource/inter": "^5.1.0",
     "electron-updater": "^6.8.9",
+    "sherpa-onnx-node": "^2.0.2",
     "uiohook-napi": "^1.5.5"
   },
   "build": {
@@ -41,7 +42,9 @@
       "node_modules/uiohook-napi/**/*",
       "node_modules/{electron-updater,builder-util-runtime,fs-extra,graceful-fs,jsonfile,universalify,js-yaml,argparse,lazy-val,lodash.escaperegexp,lodash.isequal,semver,tiny-typed-emitter,debug,ms,sax}/**/*",
       "LICENSE",
-      "THIRD-PARTY.md"
+      "THIRD-PARTY.md",
+      "node_modules/sherpa-onnx-node/**/*",
+      "node_modules/sherpa-onnx-win-x64/**/*"
     ],
     "publish": [
       {
@@ -81,6 +84,9 @@
       "artifactName": "Yapanese-Setup-${version}.${ext}",
       "include": "build/installer.nsh",
       "runAfterFinish": true
-    }
+    },
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-win-x64/**/*"
+    ]
   }
 }

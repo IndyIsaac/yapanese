@@ -539,6 +539,30 @@ function endDrag(pointerId) {
   if (!movedWhileDown) api.hudOpen();
 }
 
+// The language badge: a click while idle steps EN -> TH -> EN+TH -> EN.
+// Its pointer events stop here so pressing it neither starts a drag nor, on
+// release, counts as a click on the pill (which opens the history).
+const langBadge = document.getElementById('lang');
+// Both languages is 'E+T': 'EN+TH' is 32 px wide and clips in the 21 px the resting pill leaves the badge.
+const BADGE = { en: 'EN', th: 'TH', 'th-en': 'E+T' };
+const BADGE_NAME = { en: 'English', th: 'Thai', 'th-en': 'Thai + English (mixed)' };
+function applyLanguage(st) {
+  const mode = BADGE[st.mode] ? st.mode : 'en';
+  langBadge.textContent = BADGE[mode];
+  const dl = st.downloading;
+  langBadge.title = `Language: ${BADGE_NAME[mode]}${dl && mode !== 'en' ? ' (downloading the Thai model, standard model for now)' : ''}. Click to switch.`;
+}
+for (const type of ['pointerdown', 'pointerup', 'pointercancel']) {
+  langBadge.addEventListener(type, (e) => e.stopPropagation());
+}
+langBadge.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (pill.dataset.state !== 'idle') return;
+  api.cycleLanguage().then(applyLanguage);
+});
+api.on('language:state', applyLanguage);
+api.getLanguage().then(applyLanguage);
+
 pill.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   // A press arriving while one is already in flight — a second button, a

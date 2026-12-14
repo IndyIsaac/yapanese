@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<title>Meeting · Yapanese</title>
+<link rel="stylesheet" href="./fonts.css">
+<style>
+  :root {
+    --bg: #0b0b0c; --surface: #131315; --surface-2: #1a1a1d; --surface-3: #242428;
+    --line: #232327; --text: #f4f4f5; --text-2: #b4b4bb; --text-3: #82828c;
+    --accent: #e8422f; --accent-hi: #ff5a45; --good: #4ade80; --warn: #f2b544;
+    --them: #7cb4ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column; border: 1px solid var(--line);
+  }
+  header {
+    -webkit-app-region: drag; display: flex; align-items: center; gap: 10px;
+    height: 50px; padding: 0 8px 0 14px; flex: none; background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  body.compact header { border-bottom: 0; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); flex: none; }
+  body[data-phase="recording"] .dot { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+  body[data-phase="starting"] .dot, body[data-phase="finishing"] .dot { background: var(--warn); }
+  body[data-phase="saved"] .dot { background: var(--good); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .title { font-weight: 600; white-space: nowrap; }
+  .time { color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+  button { -webkit-app-region: no-drag; font: inherit; cursor: pointer; border: 0; }
+  #toggle {
+    height: 32px; padding: 0 16px; border-radius: 8px; font-weight: 600;
+    background: var(--accent); color: #fff;
+  }
+  #toggle:hover { background: var(--accent-hi); }
+  body[data-phase="recording"] #toggle { background: var(--surface-3); color: var(--text); }
+  body[data-phase="recording"] #toggle:hover { background: #2e2e33; }
+  #toggle:disabled { opacity: .5; cursor: default; }
+  .seg { display: flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button {
+    height: 26px; padding: 0 9px; border-radius: 6px; background: transparent; color: var(--text-3);
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+  .seg.busy button[data-lang="th"] { opacity: .75; }
+  body.compact .seg { display: none; }
+  .icon {
+    width: 28px; height: 28px; border-radius: 6px; background: transparent; color: var(--text-3);
+    display: grid; place-items: center;
+  }
+  .icon:hover { background: var(--surface-2); color: var(--text); }
+  main { flex: 1; overflow-y: auto; padding: 12px 14px 14px; }
+  body.compact main, body.compact footer { display: none; }
+  .empty { color: var(--text-3); padding: 18px 4px; line-height: 1.6; }
+  .empty kbd {
+    font: 600 11px Inter, sans-serif; padding: 2px 6px; border-radius: 4px;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2);
+  }
+  .turn { display: grid; grid-template-columns: 76px 1fr; gap: 8px; padding: 5px 0; }
+  .who { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
+  .turn.me .who { color: var(--accent-hi); }
+  .turn.them .who { color: var(--them); }
+  .turn[data-voice="2"] .who { color: #c79bff; }
+  .turn[data-voice="3"] .who { color: #4fd1c5; }
+  .turn[data-voice="4"] .who { color: #f2b544; }
+  .turn[data-voice="5"] .who { color: #f472b6; }
+  .turn[data-voice="6"] .who { color: #a3e635; }
+  button.who {
+    background: none; text-align: left; padding: 2px 0 0; font: inherit; font-size: 11px;
+    font-weight: 600; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere;
+    border-bottom: 1px dashed transparent; align-self: start;
+  }
+  button.who:hover { border-bottom-color: currentColor; }
+  .rename {
+    width: 100%; font: 600 11px Inter, sans-serif; color: var(--text); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; outline: none; align-self: start;
+  }
+  .rename:focus { border-color: var(--them); }
+  .said { color: var(--text); overflow-wrap: anywhere; }
+  footer {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px;
+    border-top: 1px solid var(--line); color: var(--text-3); font-size: 12px;
+  }
+  footer button { background: transparent; color: var(--text-2); text-decoration: underline; padding: 0; }
+  footer button:hover { color: var(--text); }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 4px; }
+</style>
+</head>
+<body data-phase="off">
+<header>
+  <span class="dot"></span>
+  <span class="title">Meeting</span>
+  <span class="time" id="time"></span>
+  <span class="spacer"></span>
+  <span class="seg" id="lang" role="group" aria-label="Language">
+    <button type="button" data-lang="en" aria-pressed="true" title="English">EN</button>
+    <button type="button" data-lang="th" aria-pressed="false" title="Thai">TH</button>
+  </span>
+  <button id="toggle">Start</button>
+  <button class="icon" id="compact" title="Collapse">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+  </button>
+  <button class="icon" id="close" title="Hide (keeps recording)">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</header>
+<main id="transcript"></main>
+<footer><span id="status">Off</span><span class="spacer"></span><button id="open" hidden>Open transcript</button></footer>
+<script src="./meeting-panel.js"></script>
+</body>
+</html>
