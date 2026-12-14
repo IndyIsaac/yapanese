@@ -57,5 +57,22 @@ test('Inter is gone from the renderer', () => {
   }
 });
 
+test('every page loads scripts and styles that exist and get packed', () => {
+  for (const page of ['index.html', 'hud.html', 'palette.html']) {
+    const html = fs.readFileSync(path.join(renderer, page), 'utf8');
+    const refs = [...html.matchAll(/(?:src|href)="\.\/([^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+    assert.ok(refs.length > 0, `${page} references nothing`);
+    for (const r of refs) {
+      assert.ok(fs.existsSync(path.join(renderer, r)), `${page} loads missing ${r}`);
+      assert.ok(packed(`src/renderer/${r}`), `${page} loads unpacked ${r}`);
+    }
+  }
+  for (const page of ['hud.html', 'palette.html']) {
+    const html = fs.readFileSync(path.join(renderer, page), 'utf8');
+    assert.ok(html.includes('./fonts.css'), `${page} does not load the bundled fonts`);
+    assert.ok(/font-src 'self'/.test(html), `${page} lost its font CSP`);
+  }
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

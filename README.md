@@ -52,10 +52,11 @@ lot of people in Thailand actually talk at work.
 | **Hold to dictate** | Hold the shortcut, talk, let go. The text pastes into the focused app. |
 | **Double tap to lock** | Locks recording on for long-form thinking aloud. Tap once to stop. |
 | **Searchable history** | Every transcript is saved locally *before* delivery, so a failed paste is an inconvenience, never a lost thought. |
+| **Search from anywhere** | **Ctrl + Alt + Space** opens a search of every dictation and meeting line, without opening the window. Enter copies. |
 | **Ignores the room** | Voice activity detection discards background noise, so a desk or webcam mic doesn't produce invented sentences. |
 | **Uses your GPU** | Runs on CUDA when a compatible whisper.cpp build is present, otherwise CPU. |
 | **Meeting mode** | Transcribes any call (Meet, Zoom, Teams…) on your machine, with no bot in the call. Your mic is "Me", the call is told apart by voice into Speaker 1, 2… which you can rename. Saved to `Documents\Yapanese Meetings`. |
-| **English, Thai, or both** | `EN`, `TH`, or both on for Thai and English mixed in one sentence. Switch from the pill, the meeting panel, the tray or Settings. |
+| **English, Thai, or both** | `EN`, `TH`, or both on for Thai and English mixed in one sentence. Switch from the island, the meeting panel, the tray or Settings. |
 | **Word fixes** | Your own "heard = write" list for names and brands a model keeps spelling the way they sound. |
 
 <br>
@@ -78,6 +79,7 @@ Gmail หรือช่องแชทไหนก็ได้
 - **ฟรี โอเพนซอร์ส** ไม่ต้องสมัคร ไม่ต้องล็อกอิน ไม่มีค่ารายเดือน
 - **ถอดเสียงบนเครื่องคุณเอง** เสียงและข้อความไม่ถูกส่งออกไปไหน ใช้เน็ตแค่ตอนโหลดโมเดลครั้งแรกกับตอนเช็กอัปเดต
 - **ถอดเสียงการประชุม** Zoom, Google Meet, Teams ได้ โดยไม่ต้องมีบอทเข้าห้อง แยกคนพูดเป็น Speaker 1, 2… แล้วตั้งชื่อเองได้
+- **ค้นทุกอย่างที่เคยพูด** กด Ctrl + Alt + Space ได้จากทุกที่ พิมพ์คำที่จำได้ แล้วกด Enter เพื่อคัดลอก
 - **สอนคำที่มันถอดผิดบ่อยๆ ได้** เช่น ชื่อคน ชื่อร้าน ชื่อแบรนด์ ใส่ไว้ใน Settings › Language
 
 ### เริ่มใช้ภาษาไทย
@@ -216,8 +218,9 @@ Default shortcut is **Ctrl + Win**, changeable in Settings.
 | **Double tap** | Locks recording on indefinitely |
 | **Tap** while locked | Stops and transcribes |
 | **Ctrl + Alt + M** | Starts or stops a meeting transcript |
+| **Ctrl + Alt + Space** | Searches everything you said, from anywhere. Enter copies. Changeable in Settings |
 
-Click the `EN` badge on the dictation pill to cycle English → Thai → both
+Click the `EN` badge on the island to cycle English → Thai → both
 (`E+T`), or use the `EN` and `TH` chips at the top of the main window. Use English-only when you speak only English: it is the most
 accurate. Turn on both when you mix the two, even inside one sentence.
 
@@ -270,30 +273,40 @@ Two things follow from choosing one. Hands-free audio is narrowband, so your
 music drops to call quality for as long as you are recording; and the device
 disappears whenever the earbuds sleep. Yapanese keeps a disconnected choice
 selected rather than silently swapping it, says so under the dropdown, and
-flashes `Default mic` on the indicator if a recording starts without it —
+flashes `Default mic` on the island if a recording starts without it —
 talking quietly into earbuds while the laptop's own microphone is the one
 listening is the failure worth catching.
 
-### The indicator
+### The island
 
-At rest it is a small badge — a green light and a microphone. Drag it
-anywhere; it stays where you put it and comes back there next launch.
-Clicking it opens your history.
+A small black capsule at the bottom of the screen, the same in light and dark
+mode. At rest it shows a grey dot and the language: `EN`, or `TH` / `E+T`
+in red. Drag it anywhere; it stays where you put it and comes back there next
+launch. Clicking it opens the main window, and clicking the language switches
+it.
 
-Start dictating and it blooms outwards from that spot into the full pill:
-live levels and a running clock while you talk, then a line saying whether
-the words were pasted or copied and how many there were. Then it folds back
-to the badge. A copied transcript stays up longer than a pasted one, because
-it is a job you still have to finish.
+| State | Shows |
+|---|---|
+| idle | grey dot, language |
+| held | white dot, live levels, the clock, language |
+| processing | *writing…* |
+| done | ✓, the first words of what was pasted (Thai in red), the word count |
+
+A pasted result stays up for 2.5 seconds. A copied one leads with *Copied*
+and stays longer, because it is a job you still have to finish. Red only ever
+means Thai, so problems show as an amber dot and amber text instead.
+
+The words appear after you let go, not while you speak: the engines write the
+text once the recording ends.
 
 It is deliberately present when idle rather than appearing only once you
 start talking: an indicator you cannot see is indistinguishable from an app
 that has stopped working. It recedes into the desktop when you are not near
 it and comes forward when your pointer is. If it is genuinely in the way,
-turn it off in Settings and it reverts to showing only while dictating.
+turn it off in Settings and it shows only while dictating.
 
-An amber light instead of green means setup is unfinished — and dictation is
-refused until it is done.
+An amber dot at rest means setup is unfinished, and dictation is refused until
+it is done.
 
 Transcripts live as plain JSON in `%APPDATA%\Yapanese` — readable, portable and
 deletable without this app being involved.
