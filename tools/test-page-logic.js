@@ -6,7 +6,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai,
+  splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay,
 } = require('../src/renderer/page-logic');
 
 let failed = 0;
@@ -85,6 +85,13 @@ test('shouldOfferThai only for an English-only user with English ready and no an
   assert.equal(shouldOfferThai({ ...base, dismissed: true }), false);
   assert.equal(shouldOfferThai({ ...base, englishReady: false }), false);
   assert.equal(shouldOfferThai({ ...base, mode: 'th-en' }), false);
+});
+
+test('isNewDay is true only when the local day moved on since the last draw', () => {
+  const now = new Date(2026, 11, 14, 9, 0);
+  assert.equal(isNewDay('2026-12-14', now), false);
+  assert.equal(isNewDay('2026-12-13', now), true);
+  assert.equal(isNewDay(null, now), true);
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

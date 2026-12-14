@@ -54,9 +54,10 @@ function toast(kind, message) {
 // with a side column of counts; All is every day, newest first, with search.
 // Rows are the same markup on both, so one click handler serves both.
 
-const { renderWords, groupByDay, dayKey, dayHeadline, wordStats } = window.PageLogic;
+const { renderWords, groupByDay, dayKey, dayHeadline, wordStats, isNewDay } = window.PageLogic;
 const todayRowsEl = el('today-rows');
 const expanded = new Set();   // long rows the user opened with "Show all"
+let lastTodayKey = null;      // the day Today was last drawn for
 
 const clock = (iso) => {
   const d = new Date(iso);
@@ -118,6 +119,7 @@ function emptyHtml() {
 function renderToday() {
   const now = new Date();
   const key = dayKey(now.toISOString());
+  lastTodayKey = key;
   const todays = entries.filter((e) => dayKey(e.startedAt) === key)
     .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 
@@ -224,8 +226,13 @@ for (const root of [entriesEl, todayRowsEl]) {
     if (ev.key === 'Enter' && ev.target.classList.contains('entry')) ev.target.click();
   });
 }
-// The date on Today moves at midnight; coming back to the window redraws it.
-window.addEventListener('focus', () => renderHistory());
+// The date on Today moves at midnight; coming back to the window on a new day
+// redraws it. Only then: a redraw on every focus costs a second on a long
+// history and drops whatever text the user had selected.
+window.addEventListener('focus', () => { if (isNewDay(lastTodayKey)) renderHistory(); });
+// Rows are measured for "Show all" before the bundled fonts finish loading;
+// measure again once they have.
+document.fonts.ready.then(() => { markClamped(todayRowsEl); markClamped(entriesEl); });
 window.addEventListener('resize', () => { markClamped(todayRowsEl); markClamped(entriesEl); });
 
 searchEl.addEventListener('input', () => { query = searchEl.value; renderAll(); });

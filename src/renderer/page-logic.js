@@ -136,7 +136,12 @@
     return !!(englishReady && !installed && !downloading && !dismissed && mode === 'en');
   }
 
-  const api = { splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai };
+  /** Whether the local day has moved on since `lastKey` (a dayKey) was drawn. */
+  function isNewDay(lastKey, now = new Date()) {
+    return lastKey !== dayKey(now.toISOString());
+  }
+
+  const api = { splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PageLogic = api;
 })(typeof self !== 'undefined' ? self : this);

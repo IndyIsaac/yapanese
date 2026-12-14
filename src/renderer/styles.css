@@ -4,6 +4,8 @@
    prefers-color-scheme, which Electron keeps in step with the system setting.
    Red (--thai) means Thai and nothing else: not recording, not errors. */
 :root {
+  /* Native popups (the <select> lists) follow the theme too. */
+  color-scheme: light dark;
   --paper: #f4f6f9;
   --ink:   #16181d;
   --dim:   #646b78;
@@ -206,10 +208,14 @@ kbd {
 .side .th { font-family: 'Geist Mono', monospace; }
 
 /* Under ~760px the side column moves below the page. */
+/* Under ~760px the side column breaks up: Record and Meeting move above the
+   day, where they stay in reach, and the counts go below it. */
 @media (max-width: 760px) {
   .today { grid-template-columns: minmax(0, 1fr); }
-  .side { border-left: 0; border-top: 1px solid var(--rule); padding: 20px 30px 30px; }
-  .side-actions { flex-direction: row; }
+  .side { display: contents; }
+  .side-actions { order: -1; flex-direction: row; margin: 0; padding: 16px 30px 0; }
+  .page { order: 0; }
+  .side-block { order: 1; padding: 14px 30px; }
   .headline { font-size: 56px; }
 }
 
@@ -233,8 +239,9 @@ kbd {
 /* Thai sits a touch smaller than Newsreader so the two read at one size;
    the line height leaves room for tone marks above and vowels below. */
 .entry .x .th { font-size: 0.9em; }
-.entry .x .fix { text-decoration: underline dotted var(--thai); text-underline-offset: 5px; }
-.entry .x mark { background: color-mix(in srgb, var(--thai) 20%, transparent); color: inherit; border-radius: 3px; }
+/* The underline takes the word's own colour: red under Thai, ink under English. */
+.entry .x .fix { text-decoration: underline dotted currentColor; text-underline-offset: 5px; }
+.entry .x mark { background: color-mix(in srgb, var(--ink) 14%, transparent); color: inherit; border-radius: 3px; }
 .entry .x.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .entry .more {
   appearance: none; border: 0; background: none; cursor: pointer; padding: 0; margin-top: 4px;
@@ -690,6 +697,7 @@ select:focus { border-color: var(--ink); outline: none; }
 @media (max-width: 760px) {
   .offer { grid-template-columns: 1fr auto; }
   .offer > div { grid-column: 1 / -1; }
+  .offer > .btn-primary { justify-self: start; }
 }
 
 /* The question before the first Thai download: in the window, not a native
