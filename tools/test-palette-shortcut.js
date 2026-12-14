@@ -17,3 +17,8 @@ assert.deepStrictEqual(order, ['Control+Alt+K', 'Control+Alt+Space', 'Control+Sh
 assert.strictEqual(registerFirst(null, PALETTE_FALLBACKS, () => true), 'Control+Alt+Space');
 
 console.log('all passed');
+
+// The palette opens with Ctrl+Alt+Space unless the user picked another.
+const { DEFAULT_SETTINGS } = require('../src/main/store');
+assert.strictEqual(DEFAULT_SETTINGS.paletteShortcut, 'Control+Alt+Space');
+console.log('default passed');

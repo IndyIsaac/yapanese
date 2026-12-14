@@ -312,9 +312,29 @@ const COMBO_NAMES = {
   win: 'Win',
 };
 
+const PALETTE_COMBO_NAMES = {
+  'Control+Alt+Space': 'Ctrl + Alt + Space',
+  'Control+Shift+Space': 'Ctrl + Shift + Space',
+  'Control+Alt+K': 'Ctrl + Alt + K',
+};
+
+/** Says so when another app holds the search shortcut the user picked. */
+function renderPaletteCombo() {
+  const wanted = settings.paletteShortcut || 'Control+Alt+Space';
+  const active = settings.paletteShortcutActive;
+  el('palette-combo').value = wanted;
+  const note = el('palette-combo-note');
+  // Undefined means main has not reported yet; only a real mismatch is news.
+  note.hidden = active === undefined || active === wanted;
+  note.textContent = active
+    ? `Taken by another app, so ${PALETTE_COMBO_NAMES[active] || active} opens search instead.`
+    : 'Taken by another app. Pick another, or use Search in the tray menu.';
+}
+
 function renderSettings() {
   el('speed').value = settings.speed || 'balanced';
   el('combo').value = settings.combo || 'ctrl+win';
+  renderPaletteCombo();
   el('vad').checked = settings.vad !== false;
   el('autopaste').checked = !!settings.autoPaste;
   el('autostart').checked = !!settings.launchAtLogin;
@@ -461,6 +481,10 @@ el('open-setup').addEventListener('click', () => showView('setup'));
 
 el('speed').addEventListener('change', async (e) => {
   settings = await api.setSettings({ speed: e.target.value });
+});
+el('palette-combo').addEventListener('change', async (e) => {
+  settings = await api.setSettings({ paletteShortcut: e.target.value });
+  renderPaletteCombo();
 });
 el('combo').addEventListener('change', async (e) => {
   settings = await api.setSettings({ combo: e.target.value });

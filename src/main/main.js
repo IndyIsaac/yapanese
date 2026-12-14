@@ -61,6 +61,8 @@ let recordingStartedAt = 0;
  */
 // The HUD's sizes are named, never measured: see hud-geometry.js.
 const hudGeometry = require('./hud-geometry');
+const { registerFirst, PALETTE_FALLBACKS } = require('./palette-shortcut');
+const PaletteLogic = require('../renderer/palette-logic');
 const { HUD_WIDTH, HUD_HEIGHT } = hudGeometry;
 
 /** rest | active | wide — which form is on screen. */
@@ -545,6 +547,12 @@ function buildTrayMenu() {
       shell.openPath(meetingsDir());
     } },
     { type: 'separator' },
+    // Always here, so the palette is reachable even if every shortcut is taken.
+    {
+      label: 'Search everything you said',
+      ...(paletteShortcut ? { accelerator: paletteShortcut } : {}),
+      click: openPalette,
+    },
     { label: 'History', click: () => showMainWindow('history') },
     { label: 'Settings', click: () => showMainWindow('settings') },
     { type: 'separator' },
@@ -558,6 +566,102 @@ function buildTray() {
   updateTray();   // builds the menu for the current readiness
 }
 
+
+// --------------------------------------------------------------------- palette
+//
+// A small window that searches everything you said, opened from anywhere with
+// a global shortcut (Ctrl+Alt+Space by default). Created on first use and then
+// kept, hidden, so it opens instantly the next time.
+
+const PALETTE_SIZE = { width: 640, height: 420 };
+/** How many meeting files are searched, newest first. */
+const PALETTE_MEETINGS = 60;
+let palette = null;
+/** The combo actually registered, which may be a fallback, or null. */
+let paletteShortcut = null;
+
+function createPalette() {
+  palette = new BrowserWindow({
+    ...PALETTE_SIZE,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    // Windows 11 draws blurred glass behind the page; elsewhere the page's own
+    // dark ground shows instead.
+    backgroundMaterial: 'acrylic',
+    backgroundColor: '#00000000',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  palette.loadFile(path.join(__dirname, '..', 'renderer', 'palette.html'));
+  palette.on('blur', hidePalette);
+  palette.on('closed', () => { palette = null; });
+  palette.webContents.on('render-process-gone', (_e, d) => log('palette: RENDERER GONE', d));
+}
+
+function openPalette() {
+  if (!palette || palette.isDestroyed()) createPalette();
+  // Centred on the display the pointer is on, with the size stated: never
+  // setPosition (see hud-geometry.js on why).
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  palette.setBounds({
+    x: Math.round(area.x + (area.width - PALETTE_SIZE.width) / 2),
+    y: Math.round(area.y + (area.height - PALETTE_SIZE.height) / 3),
+    ...PALETTE_SIZE,
+  });
+  const reveal = () => { palette.show(); palette.focus(); palette.webContents.send('palette:show'); };
+  if (palette.webContents.isLoading()) palette.webContents.once('did-finish-load', reveal);
+  else reveal();
+}
+
+function hidePalette() {
+  if (palette && !palette.isDestroyed() && palette.isVisible()) palette.hide();
+}
+
+function registerPaletteShortcut() {
+  if (paletteShortcut) globalShortcut.unregister(paletteShortcut);
+  paletteShortcut = registerFirst(store.settings().paletteShortcut, PALETTE_FALLBACKS,
+    (combo) => globalShortcut.register(combo, openPalette));
+  log('palette shortcut', paletteShortcut || 'none: every choice is taken by another app');
+}
+
+/** Dictations and the newest meetings, for the palette to search. */
+async function paletteCorpus() {
+  const dir = meetingsDir();
+  let files = [];
+  try {
+    const names = (await fs.promises.readdir(dir)).filter((n) => n.toLowerCase().endsWith('.txt'));
+    const stats = await Promise.all(names.map((n) =>
+      fs.promises.stat(path.join(dir, n)).then((st) => ({ n, t: st.mtimeMs }), () => null)));
+    files = stats.filter(Boolean).sort((a, b) => b.t - a.t).slice(0, PALETTE_MEETINGS).map((x) => x.n);
+  } catch { /* no meetings folder yet */ }
+  const meetings = [];
+  for (const file of files) {
+    try {
+      const text = await fs.promises.readFile(path.join(dir, file), 'utf8');
+      meetings.push({ file, lines: PaletteLogic.parseMeeting(text, file) });
+    } catch { /* unreadable: skip it */ }
+  }
+  return { entries: store.history(), meetings, meetingOn: !!meeting };
+}
+
+ipcMain.handle('palette:corpus', () => paletteCorpus());
+ipcMain.handle('palette:copy', (_e, text) => { copyToClipboard(text); hidePalette(); return true; });
+ipcMain.handle('palette:action', (_e, id) => {
+  hidePalette();
+  if (id === 'meeting') toggleMeeting();
+  else if (id === 'settings') showMainWindow('settings');
+  return true;
+});
+ipcMain.handle('palette:hide', () => { hidePalette(); return true; });
 
 // ---------------------------------------------------------------- meeting mode
 
@@ -1101,7 +1205,10 @@ function announceRecovered(added) {
 
 // ---------------------------------------------------------------- ipc api
 
-ipcMain.handle('settings:get', () => store.settings());
+/** Settings, plus which palette combo is actually registered (a fallback, or
+ *  null when another app holds every choice), for the Settings note. */
+const settingsView = (s = store.settings()) => ({ ...s, paletteShortcutActive: paletteShortcut });
+ipcMain.handle('settings:get', () => settingsView());
 
 ipcMain.handle('settings:set', (_e, patch) => {
   // The mode changes through language:set, which also starts or stops the engine.
@@ -1125,7 +1232,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
     hudRest = defaultHudPosition(HUD_WIDTH.rest, HUD_HEIGHT);
     hudPlace(hudForm);
   }
-  return next;
+  if ('paletteShortcut' in patch) {
+    registerPaletteShortcut();
+    trayMenuReady = null;
+    updateTray();
+  }
+  return settingsView(next);
 });
 
 ipcMain.handle('history:get', () => store.history());
@@ -1606,6 +1718,7 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
 
     registerMeetingShortcut();
+    registerPaletteShortcut();
     // Fetch the voiceprint model ahead of the first meeting rather than during it.
     setTimeout(() => { if (ready) ensureVoices(); }, 5000);
     trayMenuReady = null;   // rebuild so the menu shows the shortcut
