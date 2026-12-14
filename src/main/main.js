@@ -12,7 +12,7 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
-const { parseWordFixes, applyWordFixes } = require('./wordfixes');
+const { parseWordFixes, applyWordFixes, applyWordFixesTracked } = require('./wordfixes');
 const { MODES, pickEngine } = require('./engines');
 const { deliverNotice } = require('./engines/notice');
 const { rotateLog } = require('./engines/qwen');
@@ -995,7 +995,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     return;
   }
 
-  result.text = applyWordFixes(result.text, parseWordFixes(settings.wordFixes));
+  const fixedUp = applyWordFixesTracked(result.text, parseWordFixes(settings.wordFixes));
+  result.text = fixedUp.text;
 
   // Written before delivery is attempted: a failed paste must never lose text.
   const entry = store.addEntry({
@@ -1003,6 +1004,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     startedAt: new Date(recordingStartedAt).toISOString(),
     durationMs,
     text: result.text,
+    // The words the word list put there, underlined in the history.
+    ...(fixedUp.fixed.length ? { fixed: fixedUp.fixed } : {}),
     delivered: 'saved',
   });
 

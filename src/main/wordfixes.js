@@ -29,16 +29,27 @@ function parseWordFixes(text) {
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function applyWordFixes(text, fixes) {
-  if (typeof text !== 'string' || !text || !fixes || !fixes.length) return text;
+/**
+ * The fixes applied to `text`, and which `to` values actually replaced something
+ * (once each, in list order), so the history can show what the list changed.
+ */
+function applyWordFixesTracked(text, fixes) {
+  if (typeof text !== 'string' || !text || !fixes || !fixes.length) return { text, fixed: [] };
   let out = text;
+  const fixed = [];
   for (const { from, to } of fixes) {
     const re = HAS_LATIN.test(from)
       ? new RegExp(`(?<![\\p{L}\\p{N}])${escape(from)}(?![\\p{L}\\p{N}])`, 'giu')
       : new RegExp(escape(from), 'gu');
-    out = out.replace(re, () => to);
+    let hit = false;
+    out = out.replace(re, () => { hit = true; return to; });
+    if (hit && to && !fixed.includes(to)) fixed.push(to);
   }
-  return out.replace(/ {2,}/g, ' ');
+  return { text: out.replace(/ {2,}/g, ' '), fixed };
 }
 
-module.exports = { parseWordFixes, applyWordFixes };
+function applyWordFixes(text, fixes) {
+  return applyWordFixesTracked(text, fixes).text;
+}
+
+module.exports = { parseWordFixes, applyWordFixes, applyWordFixesTracked };

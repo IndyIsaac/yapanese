@@ -4,7 +4,7 @@
 //   node tools/test-wordfixes.js
 
 const assert = require('node:assert/strict');
-const { parseWordFixes, applyWordFixes } = require('../src/main/wordfixes');
+const { parseWordFixes, applyWordFixes, applyWordFixesTracked } = require('../src/main/wordfixes');
 
 let failed = 0;
 function test(name, fn) {
@@ -45,6 +45,13 @@ test('no fixes, no change; non-strings pass through', () => {
   assert.equal(applyWordFixes('hello', []), 'hello');
   assert.equal(applyWordFixes('', parseWordFixes('a = b')), '');
   assert.equal(applyWordFixes(null, parseWordFixes('a = b')), null);
+});
+
+test('the tracked form also says which fixes were used, once each, in list order', () => {
+  const fixes = parseWordFixes('สังโสม = แสงโสม\nai = AI\nzz = ZZ');
+  assert.deepEqual(applyWordFixesTracked('I had สังโสม and ai, more สังโสม', fixes),
+    { text: 'I had แสงโสม and AI, more แสงโสม', fixed: ['แสงโสม', 'AI'] });
+  assert.deepEqual(applyWordFixesTracked('', []), { text: '', fixed: [] });
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
