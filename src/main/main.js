@@ -147,7 +147,7 @@ async function refreshReadiness() {
  *  current Windows light/dark setting. */
 const frame = () => (nativeTheme.shouldUseDarkColors
   ? { bg: '#0f1418', sym: '#8b9996' }
-  : { bg: '#f4f6f9', sym: '#6b7280' });
+  : { bg: '#f4f6f9', sym: '#646b78' });
 
 // The page follows Windows by itself (prefers-color-scheme); the frame does not.
 nativeTheme.on('updated', () => {

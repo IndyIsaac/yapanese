@@ -22,7 +22,7 @@ const entries = [
   { id: 'e1', startedAt: at(21, 42), durationMs: 6200, delivered: 'pasted',
     text: 'Can you push the rehearsal to Thursday? ถ้าไม่สะดวกก็ไม่เป็นไรนะ just let me know by tonight.' },
   { id: 'e2', startedAt: at(19, 5), durationMs: 5100, delivered: 'pasted',
-    text: 'Met them at the café near ทองหล่อ, honestly I felt a bit เกรงใจ asking twice.' },
+    text: 'Met them at the café near ทองหล่อ, honestly I felt a bit เกรงใจ asking twice.', fixed: ['ทองหล่อ'] },
   { id: 'e3', startedAt: at(16, 30), durationMs: 8800, delivered: 'copied',
     text: "Draft reply: thanks for the deck, the numbers on slide four don't match the appendix. Can we fix before Monday?" },
   { id: 'e4', startedAt: at(11, 12), durationMs: 151000, delivered: 'pasted', text: LONG },

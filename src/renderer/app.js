@@ -29,21 +29,6 @@ function escapeHtml(s) {
   ));
 }
 
-function highlight(text, q) {
-  const safe = escapeHtml(text);
-  if (!q) return safe;
-  const rx = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-  return safe.replace(rx, '<mark>$1</mark>');
-}
-
-function formatTime(iso) {
-  const d = new Date(iso);
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return sameDay ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} · ${time}`;
-}
-
 function formatDuration(ms) {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
@@ -64,75 +49,150 @@ function toast(kind, message) {
 }
 
 // ---------------------------------------------------------------- history
+//
+// Two pages over the same entries. Today is the day set like a printed page,
+// with a side column of counts; All is every day, newest first, with search.
+// Rows are the same markup on both, so one click handler serves both.
 
-function renderHistory() {
-  const q = query.trim().toLowerCase();
-  const list = q ? entries.filter((e) => (e.text || '').toLowerCase().includes(q)) : entries;
+const { renderWords, groupByDay, dayKey, dayHeadline, wordStats } = window.PageLogic;
+const todayRowsEl = el('today-rows');
+const expanded = new Set();   // long rows the user opened with "Show all"
 
-  el('entry-count').textContent =
-    entries.length === 0 ? '' : q ? `${list.length} of ${entries.length}` : `${entries.length}`;
+const clock = (iso) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
-  if (list.length === 0) {
-    entriesEl.innerHTML = entries.length === 0
-      ? `<div class="empty">
-           <span class="glyph"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/></svg></span>
-           ${isReady
-             ? `<h3>Say something</h3>
-                <p>Hold <kbd>${escapeHtml(COMBO_NAMES[settings.combo] || 'Ctrl + Win')}</kbd> anywhere in Windows and talk. What you say lands here, and in whatever app you were using.</p>`
-             : `<h3>Setup is not finished</h3>
-                <p>Yapanese cannot transcribe yet — whisper.cpp and the speech model still need to be installed. It takes about a minute.</p>
-                <button class="btn btn-primary" data-goto="setup">Finish setup</button>`}
-         </div>`
-      : `<div class="empty">
-           <h3>No matches</h3>
-           <p>Nothing in your history contains &ldquo;${escapeHtml(query)}&rdquo;.</p>
-         </div>`;
-    return;
-  }
-
-  entriesEl.innerHTML = list.map((e) => {
-    // An entry that holds audio but no text yet: a recording interrupted by a
-    // crash, or one whose transcription failed. It sits in the list like
-    // anything else so nothing that was said is invisible.
-    const pending = e.state === 'unfinished';
-    const lost = e.state === 'lost';
-
-    return `
-    <article class="entry${pending ? ' entry-pending' : ''}" data-id="${e.id}">
-      <div class="entry-meta">
-        <span>${formatTime(e.startedAt)}</span>
-        <span>${formatDuration(e.durationMs)}</span>
-        ${pending ? `<span class="tag tag-pending">${ICONS.warn} Not transcribed</span>`
-          : lost ? `<span class="tag tag-pending">${ICONS.warn} Audio missing</span>`
-          : e.delivered === 'pasted' ? `<span class="tag">${ICONS.check} Pasted</span>`
-          : e.delivered === 'copied' ? `<span class="tag">${ICONS.check} Copied</span>`
-          : ''}
-      </div>
-      <div class="entry-body">${
-        pending ? '<span class="pending-note">This recording was interrupted before it could be transcribed. The audio is safe — transcribe it to get the text.</span>'
-        : lost ? '<span class="pending-note">The audio for this recording is no longer on disk.</span>'
-        : highlight(e.text || '', query.trim())
-      }</div>
-      <div class="entry-actions">
-        ${pending
-          ? `<button class="btn btn-primary" data-act="transcribe">Transcribe</button>`
-          : lost ? ''
-          : `<button class="btn btn-ghost" data-act="copy">${ICONS.copy} Copy</button>`}
-        <button class="btn btn-ghost btn-danger" data-act="delete">${ICONS.trash} Delete</button>
-      </div>
-    </article>`;
-  }).join('');
+function holdKeysHtml() {
+  const name = COMBO_NAMES[settings.combo] || 'Ctrl + Win';
+  return name.split(' + ').map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join(' ');
 }
 
-entriesEl.addEventListener('click', async (ev) => {
+function rowHtml(e, q) {
+  // An entry that holds audio but no text yet: a recording interrupted by a
+  // crash, or one whose transcription failed. It sits in the list like
+  // anything else so nothing that was said is invisible.
+  const pending = e.state === 'unfinished';
+  const lost = e.state === 'lost';
+  const delivered = e.delivered === 'pasted' ? 'Pasted' : e.delivered === 'copied' ? 'Copied' : 'Saved';
+  const body = pending
+    ? '<span class="pending-note">Interrupted before it was transcribed. The audio is safe.</span>'
+    : lost ? '<span class="pending-note">The audio for this recording is no longer on disk.</span>'
+    : renderWords(e.text || '', { query: q, fixed: e.fixed });
+  const open = expanded.has(e.id);
+  return `
+    <article class="entry${pending || lost ? ' entry-pending' : ''}" data-id="${e.id}" ${pending || lost ? '' : 'tabindex="0"'}>
+      <time class="t" title="${formatDuration(e.durationMs || 0)} · ${delivered}">${clock(e.startedAt)}</time>
+      <div class="x-wrap">
+        <div class="x${open ? '' : ' clamp'}">${body}</div>
+        <button class="more" data-act="expand" hidden>${open ? 'Show less' : 'Show all'}</button>
+      </div>
+      <div class="entry-actions">
+        ${pending ? '<button class="btn btn-small" data-act="transcribe">Transcribe</button>'
+          : lost ? '' : `<button class="btn btn-ghost" data-act="copy" title="Copy">${ICONS.copy}</button>`}
+        <button class="btn btn-ghost btn-danger" data-act="delete" title="Delete">${ICONS.trash}</button>
+      </div>
+    </article>`;
+}
+
+/** "Show all" only where the clamp actually cut something off. */
+function markClamped(root) {
+  for (const x of root.querySelectorAll('.x')) {
+    const more = x.parentElement.querySelector('.more');
+    const open = !x.classList.contains('clamp');
+    more.hidden = !(open || x.scrollHeight > x.clientHeight + 2);
+  }
+}
+
+function emptyHtml() {
+  return `<div class="empty">
+    ${isReady
+      ? `<h3>Say something</h3>
+         <p>Hold ${holdKeysHtml()} anywhere in Windows and talk. What you say lands here, and in whatever app you were using.</p>`
+      : `<h3>Setup is not finished</h3>
+         <p>Yapanese cannot transcribe yet. The speech engine still needs to be installed; it takes a few minutes.</p>
+         <button class="btn btn-primary" data-goto="setup">Finish setup</button>`}
+  </div>`;
+}
+
+function renderToday() {
+  const now = new Date();
+  const key = dayKey(now.toISOString());
+  const todays = entries.filter((e) => dayKey(e.startedAt) === key)
+    .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+
+  const head = dayHeadline(now);
+  el('today-day').textContent = `${head.day},`;
+  el('today-date').textContent = head.date;
+  const n = todays.length;
+  el('today-sub').textContent = `${n} dictation${n === 1 ? '' : 's'} · all of it stayed on this PC`;
+
+  todayRowsEl.innerHTML = entries.length === 0 ? emptyHtml()
+    : n === 0 ? `<div class="quiet"><h3>Nothing yet today</h3><p>Hold ${holdKeysHtml()} anywhere to speak.</p></div>`
+    : todays.map((e) => rowHtml(e, '')).join('');
+  markClamped(todayRowsEl);
+
+  const stats = wordStats(todays);
+  el('words-today').textContent = stats.words.toLocaleString('en-US');
+  const th = Math.round(stats.thaiShare * 100);
+  const [en, thai] = el('split-bar').children;
+  en.style.width = `${stats.words ? 100 - th : 0}%`;
+  thai.style.width = `${stats.words ? th : 0}%`;
+  el('split-text').innerHTML = !stats.words ? 'No words yet'
+    : th === 0 ? '100% English'
+    : `${100 - th}% English · <span class="th">${th}% ไทย</span>`;
+  el('hold-note').innerHTML = `Hold ${holdKeysHtml()}<br>anywhere to speak.<br>Double tap to lock it on.`;
+  el('fix-note').hidden = !todays.some((e) => e.fixed && e.fixed.length);
+}
+
+function renderAll() {
+  const q = query.trim();
+  const ql = q.toLowerCase();
+  const list = ql ? entries.filter((e) => (e.text || '').toLowerCase().includes(ql)) : entries;
+
+  el('entry-count').textContent =
+    entries.length === 0 ? '' : ql ? `${list.length} of ${entries.length}` : `${entries.length}`;
+
+  if (list.length === 0) {
+    entriesEl.innerHTML = entries.length === 0 ? emptyHtml()
+      : `<div class="quiet"><h3>No matches</h3><p>Nothing you said contains &ldquo;${escapeHtml(q)}&rdquo;.</p></div>`;
+    return;
+  }
+  entriesEl.innerHTML = groupByDay(list, new Date()).map((day) => `
+    <h2 class="day">${escapeHtml(day.label)}<span>${day.entries.length}</span></h2>
+    ${day.entries.map((e) => rowHtml(e, q)).join('')}`).join('');
+  markClamped(entriesEl);
+}
+
+function renderHistory() {
+  renderToday();
+  renderAll();
+}
+
+async function onRowsClick(ev) {
   const jump = ev.target.closest('button[data-goto]');
   if (jump) return showView(jump.dataset.goto);
 
-  const btn = ev.target.closest('button[data-act]');
-  if (!btn) return;
-  const id = btn.closest('.entry').dataset.id;
-  const entry = entries.find((e) => e.id === id);
+  const row = ev.target.closest('.entry');
+  if (!row) return;
+  const entry = entries.find((e) => e.id === row.dataset.id);
   if (!entry) return;
+  const btn = ev.target.closest('button[data-act]');
+
+  // A click on the words copies them, unless the user was selecting text.
+  if (!btn) {
+    if (entry.text && !entry.state && !String(window.getSelection())) {
+      await api.copyText(entry.text);
+      toast('good', 'Copied to clipboard.');
+    }
+    return;
+  }
+
+  if (btn.dataset.act === 'expand') {
+    if (expanded.has(entry.id)) expanded.delete(entry.id); else expanded.add(entry.id);
+    renderHistory();
+    return;
+  }
 
   if (btn.dataset.act === 'copy') {
     await api.copyText(entry.text);
@@ -145,7 +205,7 @@ entriesEl.addEventListener('click', async (ev) => {
     // than looking like nothing happened.
     btn.disabled = true;
     btn.textContent = 'Transcribing…';
-    const res = await api.transcribeEntry(id);
+    const res = await api.transcribeEntry(entry.id);
     if (res.history) entries = res.history;
     renderHistory();
     if (res.ok) toast('good', 'Transcribed and saved to your history.');
@@ -153,11 +213,22 @@ entriesEl.addEventListener('click', async (ev) => {
     return;
   }
 
-  entries = await api.deleteEntry(id);
+  entries = await api.deleteEntry(entry.id);
   renderHistory();
-});
+}
+entriesEl.addEventListener('click', onRowsClick);
+todayRowsEl.addEventListener('click', onRowsClick);
+// Enter on a focused row copies it, like a click.
+for (const root of [entriesEl, todayRowsEl]) {
+  root.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.classList.contains('entry')) ev.target.click();
+  });
+}
+// The date on Today moves at midnight; coming back to the window redraws it.
+window.addEventListener('focus', () => renderHistory());
+window.addEventListener('resize', () => { markClamped(todayRowsEl); markClamped(entriesEl); });
 
-searchEl.addEventListener('input', () => { query = searchEl.value; renderHistory(); });
+searchEl.addEventListener('input', () => { query = searchEl.value; renderAll(); });
 
 // --------------------------------------------------------------- settings
 
@@ -270,7 +341,8 @@ async function renderDiagnostics() {
 }
 
 function renderLanguage(st) {
-  for (const b of el('language').querySelectorAll('button')) {
+  // The chips in the top bar and in Settings are the same control.
+  for (const b of document.querySelectorAll('button[data-lang]')) {
     const lit = b.dataset.lang === 'en' ? st.mode !== 'th' : st.mode !== 'en';
     b.setAttribute('aria-pressed', String(lit));
   }
@@ -282,7 +354,7 @@ function renderLanguage(st) {
     ? `Downloading the Thai model: ${dl.total ? Math.floor((dl.received / dl.total) * 100) : 0}% (${mb(dl.received)} of ${mb(dl.total)}). The standard model is used until it finishes.`
     : st.error && st.mode !== 'en' ? `The Thai download did not finish (${st.error}). Click TH to try the download again.` : '';
 }
-for (const b of el('language').querySelectorAll('button')) {
+for (const b of document.querySelectorAll('button[data-lang]')) {
   b.addEventListener('click', async () => renderLanguage(await api.toggleLanguage(b.dataset.lang)));
 }
 api.on('language:state', renderLanguage);
@@ -725,6 +797,7 @@ function applyReadiness({ ready }) {
   const changed = isReady !== ready;
   isReady = ready;
   el('setup-dot').hidden = ready;
+  el('setup-tab').hidden = ready && currentView !== 'setup';
   // The rail's status lamp reads as normal-and-idle otherwise, next to a
   // label saying the app cannot work yet.
   statusEl.dataset.ready = String(ready);
@@ -758,11 +831,21 @@ document.querySelectorAll('.nav button').forEach((b) => {
   b.addEventListener('click', () => showView(b.dataset.view));
 });
 
+let currentView = 'today';
+
 function showView(name) {
+  // 'history' is what main.js and older code ask for; it is Today now.
+  if (name === 'history') name = 'today';
+  currentView = name;
+  // Setup is a tab only while something is missing, or while it is open.
+  el('setup-tab').hidden = isReady && name !== 'setup';
   document.querySelectorAll('.nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.view === name)));
   document.querySelectorAll('.view').forEach((v) =>
     v.classList.toggle('on', v.id === `view-${name}`));
+  // Rows drawn while their page was hidden measured as zero; measure again.
+  if (name === 'today') markClamped(todayRowsEl);
+  if (name === 'all') markClamped(entriesEl);
   // Re-read rather than trusting the copy from boot: the indicator's position
   // is changed by dragging it, which this window never hears about.
   if (name === 'settings') {
@@ -789,7 +872,8 @@ api.on('history:changed', async () => { entries = await api.getHistory(); render
  */
 api.on('recovered', async ({ ids, message }) => {
   entries = await api.getHistory();
-  showView('history');
+  // The recovered entry may be from any day, so it is shown in All.
+  showView('all');
   renderHistory();
   toast('good', message);
 

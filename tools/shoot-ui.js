@@ -19,7 +19,7 @@ const fixture = require(path.resolve(arg('--fixture', path.join(__dirname, 'ui-s
 
 const THEMES = ['light', 'dark'];
 const SIZES = [[940, 660], [720, 480]];
-const VIEWS = ['history', 'all', 'settings', 'setup'];
+const VIEWS = ['today', 'all', 'settings', 'setup'];
 /** Extra states: a name and the script that puts the window in it. */
 const STATES = [
   ['confirm', "typeof showThaiConfirm === 'function' ? (showThaiConfirm({ mode: 'th-en', bytes: 2.5e9 }), true) : false"],
