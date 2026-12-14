@@ -1,31 +1,61 @@
 @import url('./fonts.css');
 
+/* Tokens. Light is the default; dark follows Windows through
+   prefers-color-scheme, which Electron keeps in step with the system setting.
+   Red (--thai) means Thai and nothing else: not recording, not errors. */
 :root {
-  --bg:        #0b0b0c;
-  --surface:   #131315;
-  --surface-2: #1a1a1d;
-  --surface-3: #242428;
-  --line:      #232327;
-  --line-soft: #1b1b1f;
+  --paper: #f4f6f9;
+  --ink:   #16181d;
+  --dim:   #6b7280;
+  --rule:  #dde2ea;
+  --thai:  #d8392a;
+  --voice-2: #1f9e7a;
+  --voice-3: #7a52d1;
+  --raise: #ffffff;
+  --soft:  #e8ecf1;
+  --good:  #1f9e6a;
+  --warn:  #a8670d;
+  --shadow: rgba(16, 24, 40, 0.18);
 
-  --text:      #f4f4f5;
-  --text-2:    #b4b4bb;
-  --text-3:    #82828c;
-
-  --accent:      #e8422f;
-  --accent-hi:   #ff5a45;
-  --accent-soft: rgba(232, 66, 47, 0.16);
-  --on-accent:   #ffffff;
-
-  --live:    #e8422f;
-  --good:    #4ade80;
-  --warn:    #f2b544;
+  /* The names the rest of this file was written against, mapped onto the tokens. */
+  --bg:        var(--paper);
+  --surface:   var(--raise);
+  --surface-2: var(--soft);
+  --surface-3: var(--rule);
+  --line:      var(--rule);
+  --line-soft: var(--soft);
+  --text:      var(--ink);
+  --text-2:    color-mix(in srgb, var(--ink) 72%, var(--paper));
+  --text-3:    var(--dim);
+  --accent:      var(--ink);
+  --accent-hi:   var(--ink);
+  --accent-soft: color-mix(in srgb, var(--ink) 12%, transparent);
+  --on-accent:   var(--paper);
+  --live:    var(--ink);
+  --danger:  var(--warn);
 
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1418;
+    --ink:   #e6ece9;
+    --dim:   #8b9996;
+    --rule:  #2a353c;
+    --thai:  #ff6a4d;
+    --voice-2: #5fd4b0;
+    --voice-3: #c9a8ff;
+    --raise: #161d22;
+    --soft:  #1b2328;
+    --good:  #4ade80;
+    --warn:  #f2b544;
+    --shadow: rgba(0, 0, 0, 0.55);
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -39,7 +69,7 @@ html, body { height: 100%; }
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -57,7 +87,7 @@ body {
   border: 3px solid var(--bg);
   border-radius: 8px;
 }
-::-webkit-scrollbar-thumb:hover { background: #2e2e32; }
+::-webkit-scrollbar-thumb:hover { background: var(--dim); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 input::placeholder { color: var(--text-3); }
 
@@ -100,8 +130,8 @@ input::placeholder { color: var(--text-3); }
   transition: background 120ms var(--ease), color 120ms var(--ease);
 }
 .nav button:hover { background: var(--surface-2); color: var(--text); }
-.nav button[aria-current='true'] { background: var(--accent); color: #fff; }
-.nav button[aria-current='true'] svg { color: #fff; }
+.nav button[aria-current='true'] { background: var(--accent); color: var(--on-accent); }
+.nav button[aria-current='true'] svg { color: var(--on-accent); }
 .nav svg { color: var(--text-3); flex: 0 0 auto; }
 .nav button:hover svg { color: var(--text-2); }
 
@@ -189,12 +219,12 @@ input::placeholder { color: var(--text-3); }
 .btn:active { transform: translateY(1px); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn-primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
-.btn-live { background: var(--live); border-color: var(--live); color: #fff; }
+.btn-live { background: var(--live); border-color: var(--live); color: var(--on-accent); }
 .btn-live:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
 .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
 .btn-ghost { background: none; border-color: transparent; color: var(--text-3); padding: 6px 9px; }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text-2); }
-.btn-danger:hover { background: rgba(232,66,47,.12); border-color: rgba(232,66,47,.42); color: #ff8b7a; }
+.btn-danger:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: color-mix(in srgb, var(--danger) 42%, transparent); color: var(--danger); }
 
 kbd {
   font: inherit; font-size: 11.5px;
@@ -354,7 +384,7 @@ select:focus { border-color: var(--accent); outline: none; }
   transition: transform 180ms var(--ease), background 160ms var(--ease);
 }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
-.switch:checked::after { transform: translateX(16px); background: #fff; }
+.switch:checked::after { transform: translateX(16px); background: var(--paper); }
 
 .gestures {
   background: var(--surface);
@@ -392,7 +422,7 @@ select:focus { border-color: var(--accent); outline: none; }
 .diag div:last-child { border-bottom: 0; }
 .diag span:first-child { min-width: 96px; color: var(--text-3); }
 .diag code {
-  font-family: 'Inter', monospace;
+  font-family: 'Geist Mono', monospace;
   color: var(--text-2); word-break: break-all;
 }
 .diag .missing { color: var(--live); }
@@ -412,7 +442,7 @@ select:focus { border-color: var(--accent); outline: none; }
   padding: 11px 14px;
   max-width: 380px;
   font-size: 13px; line-height: 1.55;
-  box-shadow: 0 12px 32px -8px rgba(0,0,0,.65), 0 2px 6px rgba(0,0,0,.4);
+  box-shadow: 0 12px 32px -8px var(--shadow), 0 2px 6px var(--shadow);
   animation: toastIn 240ms var(--ease);
 }
 .toast svg { flex: 0 0 auto; margin-top: 1px; }
@@ -429,10 +459,10 @@ select:focus { border-color: var(--accent); outline: none; }
 /* A recording that has audio but no transcript yet. Unlike the others its
    action is the whole point of the row, so it does not wait for a hover. */
 .entry-pending {
-  border-color: rgba(242, 181, 68, 0.28);
-  background: rgba(242, 181, 68, 0.05);
+  border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+  background: color-mix(in srgb, var(--warn) 5%, transparent);
 }
-.entry-pending:hover { border-color: rgba(242, 181, 68, 0.45); }
+.entry-pending:hover { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .entry-pending .entry-actions {
   /* In flow rather than floating over the meta row: these are always shown,
      so absolutely positioning them would sit them on top of the tag. */
@@ -465,7 +495,7 @@ select:focus { border-color: var(--accent); outline: none; }
   gap: 12px;
   margin: 0 24px 14px;
   padding: 11px 13px;
-  border: 1px solid rgba(232, 66, 47, 0.35);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   background: var(--accent-soft);
   border-radius: var(--r-md);
 }
@@ -494,8 +524,8 @@ select:focus { border-color: var(--accent); outline: none; }
 
 /* Downloaded and waiting is a finished job, not a warning. */
 .update-bar[data-state='ready'] {
-  border-color: rgba(74, 222, 128, 0.38);
-  background: rgba(74, 222, 128, 0.09);
+  border-color: color-mix(in srgb, var(--good) 38%, transparent);
+  background: color-mix(in srgb, var(--good) 9%, transparent);
 }
 .update-bar[data-state='ready'] .update-mark { color: var(--good); }
 
@@ -509,13 +539,13 @@ select:focus { border-color: var(--accent); outline: none; }
   margin-left: auto;
   flex: 0 0 auto;
 }
-.nav button[aria-current='true'] .nav-dot { background: #fff; }
+.nav button[aria-current='true'] .nav-dot { background: var(--on-accent); }
 
 /* Unfinished setup is not a preference — nothing in the app works without
    it — so the entry is coloured rather than merely dotted. */
 .nav button.needs-attention { color: var(--text); }
 .nav button.needs-attention svg { color: var(--accent); }
-.nav button[aria-current='true'].needs-attention svg { color: #fff; }
+.nav button[aria-current='true'].needs-attention svg { color: var(--on-accent); }
 
 .empty .btn { margin-top: 4px; }
 

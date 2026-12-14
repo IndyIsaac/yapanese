@@ -2,7 +2,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, nativeImage, screen,
-  desktopCapturer, Notification,
+  desktopCapturer, Notification, nativeTheme,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -143,6 +143,20 @@ async function refreshReadiness() {
 
 // ---------------------------------------------------------------- windows
 
+/** Window frame colours, matching the renderer's --paper and --dim for the
+ *  current Windows light/dark setting. */
+const frame = () => (nativeTheme.shouldUseDarkColors
+  ? { bg: '#0f1418', sym: '#8b9996' }
+  : { bg: '#f4f6f9', sym: '#6b7280' });
+
+// The page follows Windows by itself (prefers-color-scheme); the frame does not.
+nativeTheme.on('updated', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const f = frame();
+  mainWindow.setBackgroundColor(f.bg);
+  mainWindow.setTitleBarOverlay({ color: f.bg, symbolColor: f.sym, height: 40 });
+});
+
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 940,
@@ -150,12 +164,12 @@ function createMainWindow() {
     minWidth: 720,
     minHeight: 480,
     show: false,
-    backgroundColor: '#0b0b0c',
+    backgroundColor: frame().bg,
     title: app.isPackaged ? 'Yapanese' : 'Yapanese (test copy)',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0b0b0c', symbolColor: '#9a9aa2', height: 40 },
+    titleBarOverlay: { color: frame().bg, symbolColor: frame().sym, height: 40 },
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
