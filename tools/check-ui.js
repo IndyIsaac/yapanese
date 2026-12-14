@@ -217,6 +217,41 @@ async function run() {
   check('meetings: the newest day has no next arrow', emptyDay.nextDisabledOnNewest === true, JSON.stringify(emptyDay));
   check('meetings: a day with only dictations shows Me alone and a quiet empty state',
     emptyDay.text === 'No meetings this day.' && JSON.stringify(emptyDay.lanes) === '["Me"]' && emptyDay.next === false && emptyDay.side, JSON.stringify(emptyDay));
+  // ---- Playback (the stub's segments are silence).
+  const press = (k) => js(mt, `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, code: ${JSON.stringify(k === ' ' ? 'Space' : k)}, bubbles: true, cancelable: true }))`);
+  const playState = () => js(mt, `({ playing: document.getElementById('view-meetings').dataset.playing || null,
+    line: Number(document.querySelector('#mt-lines .mt-line.on')?.dataset.i), calls: __stub.calls() })`);
+  await js(mt, "document.getElementById('mt-next').click()");
+  await settle();
+  await js(mt, `document.querySelector('.band[data-file="${mtSync}"]').click()`);
+  await press(' ');
+  await settle();
+  const playing = await playState();
+  check('playback: Space on a meeting with audio plays it and fetches its segments',
+    playing.playing === 'true' && playing.calls.some((c) => c[0] === 'segments' && c[1] === mtSync) && playing.calls.some((c) => c[0] === 'segment' && c[1] === mtSync), JSON.stringify({ ...playing, calls: playing.calls.length }));
+  await press(' ');
+  await settle();
+  const stopped = await playState();
+  check('playback: Space again stops', stopped.playing === null, JSON.stringify({ ...stopped, calls: stopped.calls.length }));
+  // A real click leaves focus on the button that was clicked; Space still plays.
+  const fromTab = await js(mt, `(() => {
+    const tab = document.querySelector('.nav button[data-view="meetings"]'); tab.focus();
+    tab.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+    return new Promise((r) => setTimeout(() => r({ playing: document.getElementById('view-meetings').dataset.playing || null, focus: document.activeElement.tagName }), 200));
+  })()`);
+  check('playback: Space plays even with focus left on a clicked button', fromTab.playing === 'true', JSON.stringify(fromTab));
+  await press(' ');
+  await press('ArrowRight');
+  const moved = await playState();
+  await press('ArrowLeft');
+  const back = await playState();
+  check('playback: right and left arrows move the selected line', moved.line === 1 && back.line === 0, JSON.stringify({ moved: moved.line, back: back.line }));
+  await js(mt, `document.querySelector('.band[data-file="${mtCall}"]').click()`);
+  const before = (await playState()).calls.length;
+  await press(' ');
+  await settle();
+  const quiet = await playState();
+  check('playback: Space on a meeting without audio does nothing', quiet.playing === null && quiet.calls.length === before, JSON.stringify({ ...quiet, calls: quiet.calls.length, before }));
   mt.destroy();
 
   const mtNarrow = await open(720, 480, 'dark');

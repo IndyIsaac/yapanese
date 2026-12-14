@@ -16,6 +16,8 @@
   const CLIP_H = 18;
   const BAR_STEP = 3;          // a 2 px bar and a 1 px gap
   const MIN_TICK_GAP = 52;     // px between hour labels
+  const LOOKAHEAD_S = 20;      // fetch and schedule audio this far ahead
+  const SEGMENT_MAX_MS = 60000; // kept segments are under a minute
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -25,6 +27,7 @@
 
   const state = { days: [], date: null, day: null, file: null, line: 0 };
   let loading = 0;
+  let playing = null;          // { ctx, t0, fromMs, file, queue, timer }
 
   /** The app titles meetings "Meeting <date> <time>"; the picker already says the date. */
   function heading(m) {
@@ -43,6 +46,7 @@
   }
 
   async function load(date) {
+    stop();
     const token = ++loading;
     const day = (await api.getMeetingDay(date).catch(() => null)) || emptyDay(date);
     if (token !== loading) return;
@@ -187,6 +191,7 @@
   }
 
   function select(file, line = 0) {
+    stop();
     state.file = file;
     state.line = line;
     renderTimeline();
@@ -202,6 +207,108 @@
     document.querySelector(`#mt-lanes .clip[data-file="${CSS.escape(m.file)}"][data-line="${state.line}"]`)?.classList.add('sel');
     document.querySelector('#mt-lines .mt-line.on')?.scrollIntoView({ block: 'nearest' });
   }
+
+  // ---------------------------------------------------------- playback
+  // Both sides of the call, mixed, from the selected line on. Segments are
+  // fetched a little ahead of the playhead, so a long meeting never loads
+  // all at once.
+
+  function setPlaying(on) {
+    const v = $('view-meetings');
+    if (on) v.dataset.playing = 'true'; else delete v.dataset.playing;
+    $('mt-play').dataset.playing = String(on);
+    $('mt-play-label').textContent = on ? 'Stop' : 'Play';
+  }
+
+  function stop() {
+    if (!playing) return;
+    clearInterval(playing.timer);
+    playing.ctx.close().catch(() => {});
+    playing = null;
+    setPlaying(false);
+  }
+
+  async function play() {
+    const m = selected();
+    if (!m || !m.audio || !m.lines.length) return;
+    stop();
+    const fromMs = L.clockMs(m.lines[state.line].clock);
+    const run = { ctx: new AudioContext(), fromMs, file: m.file, queue: [], timer: 0, endMs: fromMs, pumping: false };
+    playing = run;
+    setPlaying(true);
+    const segs = await api.getMeetingSegments(m.file).catch(() => []);
+    if (playing !== run) return;
+    run.queue = (segs || []).filter((s) => s.offsetMs > fromMs - SEGMENT_MAX_MS).sort((a, b) => a.offsetMs - b.offsetMs);
+    if (!run.queue.length) { stop(); return; }
+    run.t0 = run.ctx.currentTime + 0.1;
+    run.timer = setInterval(() => tick(run), 200);
+    pump(run);
+  }
+
+  function elapsedMs(run) { return run.t0 == null ? 0 : Math.max(0, (run.ctx.currentTime - run.t0) * 1000); }
+
+  async function pump(run) {
+    if (run.pumping) return;
+    run.pumping = true;
+    try {
+      while (playing === run && run.queue.length && run.queue[0].offsetMs - run.fromMs < elapsedMs(run) + LOOKAHEAD_S * 1000) {
+        const seg = run.queue.shift();
+        const bytes = await api.getMeetingSegment(run.file, seg.segFile).catch(() => null);
+        if (playing !== run) return;
+        const wav = bytes && window.Wav.decodePcm16(bytes);
+        if (!wav || !wav.samples.length) continue;
+        const buffer = run.ctx.createBuffer(1, wav.samples.length, wav.sampleRate);
+        buffer.copyToChannel(wav.samples, 0);
+        const rel = (seg.offsetMs - run.fromMs) / 1000;
+        if (rel + buffer.duration <= 0) continue;
+        const src = run.ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(run.ctx.destination);
+        if (rel >= 0) src.start(run.t0 + rel); else src.start(run.t0, -rel);
+        run.endMs = Math.max(run.endMs, seg.offsetMs + buffer.duration * 1000);
+      }
+    } finally {
+      run.pumping = false;
+    }
+  }
+
+  /** Keeps the audio fed, the playing line selected, and stops at the end. */
+  function tick(run) {
+    if (playing !== run) return;
+    const at = run.fromMs + elapsedMs(run);
+    if (!run.queue.length && !run.pumping && at >= run.endMs) { stop(); return; }
+    pump(run);
+    const m = selected();
+    if (!m || m.file !== run.file) return;
+    let i = state.line;
+    while (i + 1 < m.lines.length && L.clockMs(m.lines[i + 1].clock) <= at) i++;
+    if (i !== state.line) selectLine(i);
+  }
+
+  function moveLine(by) {
+    const m = selected();
+    if (!m) return;
+    const was = !!playing;
+    selectLine(state.line + by);
+    if (was) play();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!$('view-meetings').classList.contains('on') || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.target.closest && e.target.closest('input, textarea, select')) return;
+    if (e.key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+      // A clicked button keeps focus, and Space on its way up would click it
+      // again; let go of it so Space means play here.
+      if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
+      if (playing) stop(); else play();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault(); moveLine(1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault(); moveLine(-1);
+    }
+  });
+  $('mt-play').addEventListener('click', () => { if (playing) stop(); else play(); });
 
   $('mt-prev').addEventListener('click', () => step(1));
   $('mt-next').addEventListener('click', () => step(-1));
@@ -222,5 +329,5 @@
     if (state.day && w && w !== lastW) { lastW = w; renderTimeline(); }
   }).observe($('mt-timeline'));
 
-  window.Meetings = { show, select, selectLine, state };
+  window.Meetings = { show, select, selectLine, play, stop, state };
 })();
