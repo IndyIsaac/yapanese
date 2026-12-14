@@ -8,11 +8,11 @@ Yapanese is MIT licensed. It builds on the following work.
 |---|---|---|
 | [Electron](https://github.com/electron/electron) | MIT | Application shell |
 | [uiohook-napi](https://github.com/SnosMe/uiohook-napi) | MIT | Global keyboard hook and input synthesis |
-| [Inter](https://github.com/rsms/inter) via [@fontsource/inter](https://github.com/fontsource/fontsource) | SIL OFL 1.1 | Bundled locally so the app makes no network requests at runtime |
+| [Newsreader](https://github.com/productiontype/Newsreader), [Noto Serif Thai](https://github.com/notofonts/thai), [Geist and Geist Mono](https://github.com/vercel/geist-font) via [@fontsource](https://github.com/fontsource/fontsource) | SIL OFL 1.1 | Bundled locally so the app makes no network requests at runtime |
 
-Inter is used under the SIL Open Font License 1.1. The font files are
-redistributed unmodified. The full licence text ships with the
-`@fontsource/inter` package in `node_modules`.
+These fonts are used under the SIL Open Font License 1.1. The font files are
+redistributed unmodified. The full licence texts ship with each
+`@fontsource/*` package and are packed into the installer.
 
 ## Invoked, not bundled
 

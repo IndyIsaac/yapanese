@@ -67,13 +67,13 @@ contextBridge.exposeInMainWorld('yapanese', {
 
   // language mode (every window): 'en' | 'th' | 'th-en' (both). toggle('en'|'th') flips one chip, cycle() steps the badge.
   getLanguage: () => ipcRenderer.invoke('language:get'),
-  setLanguage: (mode) => ipcRenderer.invoke('language:set', mode),
+  setLanguage: (mode, opts) => ipcRenderer.invoke('language:set', mode, opts),
   toggleLanguage: (which) => ipcRenderer.invoke('language:toggle', which),
   cycleLanguage: () => ipcRenderer.invoke('language:cycle'),
 
   // events
   on: (channel, handler) => {
-    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines', 'language:state'];
+    const allowed = ['state', 'level', 'navigate', 'toast', 'history:changed', 'recovered', 'capture:start', 'capture:stop', 'lock', 'setup:progress', 'readiness', 'hud:linger', 'update:status', 'meeting:start', 'meeting:stop', 'meeting:state', 'meeting:lines', 'language:state', 'language:confirm'];
     if (!allowed.includes(channel)) return () => {};
     const wrapped = (_e, payload) => handler(payload);
     ipcRenderer.on(channel, wrapped);

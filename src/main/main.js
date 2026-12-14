@@ -2,7 +2,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, nativeImage, screen,
-  desktopCapturer, Notification,
+  desktopCapturer, Notification, nativeTheme,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -12,7 +12,7 @@ const { store } = require('./store');
 const { transcribe, isNonSpeech } = require('./transcriber');
 const { createEngineManager } = require('./engines/manager');
 const { createLanguageController } = require('./engines/language');
-const { parseWordFixes, applyWordFixes } = require('./wordfixes');
+const { parseWordFixes, applyWordFixes, applyWordFixesTracked } = require('./wordfixes');
 const { MODES, pickEngine } = require('./engines');
 const { deliverNotice } = require('./engines/notice');
 const { rotateLog } = require('./engines/qwen');
@@ -143,6 +143,20 @@ async function refreshReadiness() {
 
 // ---------------------------------------------------------------- windows
 
+/** Window frame colours, matching the renderer's --paper and --dim for the
+ *  current Windows light/dark setting. */
+const frame = () => (nativeTheme.shouldUseDarkColors
+  ? { bg: '#0f1418', sym: '#8b9996' }
+  : { bg: '#f4f6f9', sym: '#646b78' });
+
+// The page follows Windows by itself (prefers-color-scheme); the frame does not.
+nativeTheme.on('updated', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const f = frame();
+  mainWindow.setBackgroundColor(f.bg);
+  mainWindow.setTitleBarOverlay({ color: f.bg, symbolColor: f.sym, height: 40 });
+});
+
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 940,
@@ -150,12 +164,12 @@ function createMainWindow() {
     minWidth: 720,
     minHeight: 480,
     show: false,
-    backgroundColor: '#0b0b0c',
+    backgroundColor: frame().bg,
     title: app.isPackaged ? 'Yapanese' : 'Yapanese (test copy)',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0b0b0c', symbolColor: '#9a9aa2', height: 40 },
+    titleBarOverlay: { color: frame().bg, symbolColor: frame().sym, height: 40 },
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
@@ -331,6 +345,22 @@ function createHud() {
     log(`hud console[${lvl}]:`, msg, `(${String(src).split(/[\\/]/).pop()}:${ln})`);
   });
   hud.webContents.on('render-process-gone', (_e, details) => log('hud: RENDERER GONE', details));
+}
+
+/**
+ * A language change that would start the first Thai download comes back with
+ * `confirm` instead of happening. The question is asked in the main window,
+ * whichever control asked (tray, HUD badge or the Settings chips).
+ */
+function askThai(st) {
+  if (!st || !st.confirm) return st;
+  // A tray radio clicked to Thai would otherwise stay ticked while nothing changed.
+  updateTray();
+  showMainWindow();
+  const send = () => mainWindow?.webContents.send('language:confirm', st.confirm);
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+  else send();
+  return st;
 }
 
 function showMainWindow(view) {
@@ -545,8 +575,8 @@ function buildTrayMenu() {
       label: 'Language',
       submenu: [
         { label: 'English', type: 'radio', checked: languageMode() === 'en', click: () => language().set('en') },
-        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => language().set('th') },
-        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
+        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => askThai(language().set('th')) },
+        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => askThai(language().set('th-en')) },
       ],
     },
     { label: 'Open meeting transcripts', click: () => {
@@ -981,7 +1011,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     return;
   }
 
-  result.text = applyWordFixes(result.text, parseWordFixes(settings.wordFixes));
+  const fixedUp = applyWordFixesTracked(result.text, parseWordFixes(settings.wordFixes));
+  result.text = fixedUp.text;
 
   // Written before delivery is attempted: a failed paste must never lose text.
   const entry = store.addEntry({
@@ -989,6 +1020,8 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
     startedAt: new Date(recordingStartedAt).toISOString(),
     durationMs,
     text: result.text,
+    // The words the word list put there, underlined in the history.
+    ...(fixedUp.fixed.length ? { fixed: fixedUp.fixed } : {}),
     delivered: 'saved',
   });
 
@@ -1449,9 +1482,9 @@ function language() {
 }
 
 ipcMain.handle('language:get', () => language().state());
-ipcMain.handle('language:set', (_e, mode) => language().set(mode));
-ipcMain.handle('language:toggle', (_e, which) => language().toggle(which));   // the EN / TH chips
-ipcMain.handle('language:cycle', () => language().cycle());                   // the HUD badge
+ipcMain.handle('language:set', (_e, mode, opts) => askThai(language().set(mode, opts)));
+ipcMain.handle('language:toggle', (_e, which) => askThai(language().toggle(which)));   // the EN / TH chips
+ipcMain.handle('language:cycle', () => askThai(language().cycle()));                   // the HUD badge
 
 ipcMain.on('hud:open', () => showMainWindow('history'));
 

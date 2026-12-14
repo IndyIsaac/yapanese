@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   autoPaste: true,
   launchAtLogin: false,
   wordFixes: '',              // "heard = write" per line, applied to every transcript (wordfixes.js)
+  thaiOfferDismissed: false,   // the user said "Not now" to the Thai download offer
   keepAudio: false,          // keep meeting and dictation audio, for replaying them (tools/replay-meeting.js)
   autoDownloadUpdates: false, // off: a download waits for the user to ask
   speed: 'balanced',          // 'accurate' | 'balanced' | 'fast'
