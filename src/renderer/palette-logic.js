@@ -74,6 +74,28 @@
       .map(({ i }) => strip(i));
   }
 
+  const segmenter = new Intl.Segmenter('th', { granularity: 'word' });
+
+  /**
+   * `text`, starting shortly before the first match when that match would
+   * otherwise sit past the two lines a row shows. Cut on a word boundary
+   * (Thai included) and marked with an ellipsis.
+   */
+  function snippet(text, query, lead = 40) {
+    const s = String(text || '');
+    const low = s.toLowerCase();
+    const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = terms.map((t) => low.indexOf(t)).filter((i) => i >= 0);
+    if (!hits.length) return s;
+    const first = Math.min(...hits);
+    if (first <= lead) return s;
+    let start = first;
+    for (const g of segmenter.segment(s)) {
+      if (g.index >= first - lead) { start = g.index; break; }
+    }
+    return `…${s.slice(start).trimStart()}`;
+  }
+
   /** The rows that do something instead of copying, filtered by the query. */
   function actions(query, { meetingOn = false } = {}) {
     const all = [
@@ -84,7 +106,7 @@
     return all.filter((a) => terms.every((t) => a.label.toLowerCase().includes(t)));
   }
 
-  const api = { parseMeeting, meetingDate, search, actions, REMOVED_HEADING };
+  const api = { parseMeeting, meetingDate, search, actions, snippet, REMOVED_HEADING };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PaletteLogic = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -62,3 +62,20 @@ assert.strictEqual(P.REMOVED_HEADING, meeting.REMOVED_HEADING);
 const written = meeting.formatTranscript({ title: 'T', lines: [{ speaker: 'Me', startMs: 4000, endMs: 6000, text: 'hello there' }] });
 assert.deepStrictEqual(P.parseMeeting(written, file).map((l) => [l.clock, l.speaker, l.text]), [['0:00:04', 'Me', 'hello there']]);
 console.log('round trip passed');
+
+// A match far into a long dictation is brought into view: the row starts a
+// little before it, at a word boundary, with an ellipsis.
+const longText = 'To begin with we talked about the weather and lunch plans for a while, then the budget, and finally the deck for Monday came up near the end.';
+const snip = P.snippet(longText, 'deck');
+assert.ok(snip.startsWith('…'), snip);
+assert.ok(snip.includes('deck for Monday'), snip);
+assert.ok(snip.indexOf('deck') <= 50, snip);
+assert.ok(longText.endsWith(snip.slice(1)), snip);
+assert.ok(!/^…\S*[a-z]\S* /.test(snip) || longText.includes(` ${snip.slice(1)}`), snip);   // starts on a word
+assert.strictEqual(P.snippet(longText, ''), longText);
+assert.strictEqual(P.snippet('the deck is late', 'deck'), 'the deck is late');
+assert.strictEqual(P.snippet(longText, 'nothing here'), longText);
+const thaiLong = 'วันนี้คุยเรื่องอาหารกลางวันกับเรื่องงบประมาณกันนานมากเลย แล้วก็มาถึงเรื่อง deck สำหรับวันจันทร์';
+const ts = P.snippet(thaiLong, 'deck');
+assert.ok(ts.startsWith('…') && ts.includes('deck') && thaiLong.endsWith(ts.slice(1)), ts);
+console.log('snippet passed');

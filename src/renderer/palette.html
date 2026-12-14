@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'self'">
+<title>Search · Yapanese</title>
+<link rel="stylesheet" href="./fonts.css">
+<style>
+  /* The palette is dark glass in either theme, like the island: it floats over
+     whatever app is in front, so it carries its own ground. On Windows 11 the
+     window draws blurred acrylic behind this; elsewhere the ground is solid. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --ink: #e6ece9;
+    --dim: #8b9996;
+    --rule: rgba(255, 255, 255, 0.08);
+    --thai: #ff6a4d;
+    --sel: rgba(255, 255, 255, 0.07);
+    color-scheme: dark;
+  }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: rgba(11, 13, 16, 0.78);
+    box-shadow: inset 0 0 0 1px var(--rule);
+    color: var(--ink);
+    font-family: 'Geist', system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  .top { display: flex; align-items: center; gap: 14px; padding: 18px 22px 14px; border-bottom: 1px solid var(--rule); }
+  #q {
+    flex: 1; min-width: 0;
+    background: none; border: 0; outline: 0;
+    color: var(--ink);
+    font: 400 24px/1.2 'Newsreader', 'Noto Serif Thai', Georgia, serif;
+    caret-color: var(--ink);
+  }
+  #q::placeholder { color: var(--dim); font-style: italic; }
+  .keys { font: 400 10.5px/1 'Geist Mono', monospace; color: var(--dim); white-space: nowrap; }
+  .keys b { font-weight: 400; color: var(--ink); }
+
+  #results { flex: 1; overflow-y: auto; padding: 8px 10px 12px; scrollbar-width: thin; }
+  .label { font: 500 10.5px/1 'Geist Mono', monospace; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; padding: 12px 12px 6px; }
+
+  .row { display: flex; align-items: baseline; gap: 14px; padding: 9px 12px; border-radius: 8px; cursor: pointer; }
+  .row[aria-selected='true'] { background: var(--sel); }
+  .when { flex: 0 0 92px; font: 400 10.5px/1.5 'Geist Mono', monospace; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .when .who { display: block; color: var(--ink); opacity: .72; overflow: hidden; text-overflow: ellipsis; }
+  .said {
+    flex: 1; min-width: 0;
+    font: 400 15px/1.45 'Newsreader', 'Noto Serif Thai', Georgia, serif;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .said .th { color: var(--thai); font-family: 'Noto Serif Thai', 'Newsreader', serif; }
+  .said mark { background: rgba(255, 255, 255, 0.16); color: inherit; border-radius: 2px; }
+  .row.action .said { font: 500 13px/1.45 'Geist', system-ui, sans-serif; }
+  .row.action .said::before { content: '→'; color: var(--dim); margin-right: 10px; font-family: 'Geist Mono', monospace; }
+
+  .none { padding: 28px 12px; color: var(--dim); font: italic 400 15px/1.4 'Newsreader', Georgia, serif; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <input id="q" type="text" placeholder="Search everything you said" spellcheck="false" autocomplete="off" aria-label="Search everything you said" aria-controls="results">
+    <span class="keys"><b>↵</b> copy · <b>Tab</b> settings · <b>Esc</b></span>
+  </div>
+  <div id="results" role="listbox" aria-label="Results"></div>
+  <script src="./page-logic.js"></script>
+  <script src="./palette-logic.js"></script>
+  <script src="./palette.js"></script>
+</body>
+</html>

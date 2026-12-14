@@ -602,7 +602,9 @@ function createPalette() {
     },
   });
   palette.loadFile(path.join(__dirname, '..', 'renderer', 'palette.html'));
-  palette.on('blur', hidePalette);
+  palette.on('blur', () => { log('palette: lost focus, hiding'); hidePalette(); });
+  palette.webContents.on('did-finish-load', () => log('palette: loaded'));
+  palette.webContents.on('did-fail-load', (_e, code, desc) => log('palette: FAILED TO LOAD', code, desc));
   palette.on('closed', () => { palette = null; });
   palette.webContents.on('render-process-gone', (_e, d) => log('palette: RENDERER GONE', d));
 }
@@ -617,7 +619,12 @@ function openPalette() {
     y: Math.round(area.y + (area.height - PALETTE_SIZE.height) / 3),
     ...PALETTE_SIZE,
   });
-  const reveal = () => { palette.show(); palette.focus(); palette.webContents.send('palette:show'); };
+  const reveal = () => {
+    palette.show();
+    palette.focus();
+    palette.webContents.send('palette:show');
+    log('palette: open, focused =', palette.isFocused(), 'bounds =', JSON.stringify(palette.getBounds()), 'visible =', palette.isVisible(), 'opacity =', palette.getOpacity());
+  };
   if (palette.webContents.isLoading()) palette.webContents.once('did-finish-load', reveal);
   else reveal();
 }
@@ -1719,6 +1726,8 @@ if (!app.requestSingleInstanceLock()) {
 
     registerMeetingShortcut();
     registerPaletteShortcut();
+    // Test affordance: opens the palette once, without touching the keyboard.
+    if (process.env.YAPANESE_PALETTE_SMOKE) setTimeout(openPalette, 3000);
     // Fetch the voiceprint model ahead of the first meeting rather than during it.
     setTimeout(() => { if (ready) ensureVoices(); }, 5000);
     trayMenuReady = null;   // rebuild so the menu shows the shortcut
