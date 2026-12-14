@@ -6,7 +6,9 @@
 
 ### Local dictation for Windows. Hold a key, talk, and the text lands where your cursor is.
 
-No account. No cloud. No per-minute billing. Nothing leaves your machine.
+English, Thai, or both mixed in one sentence. No account, no cloud, no per-minute billing.
+
+**พิมพ์ด้วยเสียงบน Windows พูดไทยปนอังกฤษในประโยคเดียวได้ ฟรี ไม่ส่งเสียงขึ้นคลาวด์** · [อ่านภาษาไทย ↓](#thai)
 
 [![Build](https://github.com/IndyIsaac/yapanese/actions/workflows/build.yml/badge.svg)](https://github.com/IndyIsaac/yapanese/actions/workflows/build.yml)
 [![Licence](https://img.shields.io/badge/licence-MIT-e8422f)](LICENSE)
@@ -40,6 +42,9 @@ disappear into your workflow.
 That's this: a tray app, one global shortcut, and your words in whatever window
 you were already using.
 
+It also takes Thai, including Thai and English in the same sentence, the way a
+lot of people in Thailand actually talk at work.
+
 ## What it does
 
 | | |
@@ -56,9 +61,43 @@ you were already using.
 <br>
 
 <div align="center">
-<img src="assets/screenshot-history.png" width="49%" alt="History view with searchable transcripts">
-<img src="assets/screenshot-settings.png" width="49%" alt="Settings view">
+<img src="assets/screenshot-today.png" width="49%" alt="The Today page in the light theme, with Thai words shown in red">
+<img src="assets/screenshot-all-dark.png" width="49%" alt="The All page in the dark theme, every dictation grouped by day and searchable">
+<br>
+<sub>Today and All, light and dark. Thai is set in red. Sample text.</sub>
 </div>
+
+<a id="thai"></a>
+
+## ภาษาไทย
+
+Yapanese เป็นแอปพิมพ์ด้วยเสียงบน Windows ที่ฟังภาษาไทยได้ และพูดไทยปนอังกฤษในประโยคเดียวก็ได้
+กดปุ่ม Ctrl + Win ค้างไว้ พูด แล้วปล่อย ข้อความจะไปขึ้นตรงที่เคอร์เซอร์อยู่ จะเป็น LINE, Word,
+Gmail หรือช่องแชทไหนก็ได้
+
+- **ฟรี โอเพนซอร์ส** ไม่ต้องสมัคร ไม่ต้องล็อกอิน ไม่มีค่ารายเดือน
+- **ถอดเสียงบนเครื่องคุณเอง** เสียงและข้อความไม่ถูกส่งออกไปไหน ใช้เน็ตแค่ตอนโหลดโมเดลครั้งแรกกับตอนเช็กอัปเดต
+- **ถอดเสียงการประชุม** Zoom, Google Meet, Teams ได้ โดยไม่ต้องมีบอทเข้าห้อง แยกคนพูดเป็น Speaker 1, 2… แล้วตั้งชื่อเองได้
+- **สอนคำที่มันถอดผิดบ่อยๆ ได้** เช่น ชื่อคน ชื่อร้าน ชื่อแบรนด์ ใส่ไว้ใน Settings › Language
+
+### เริ่มใช้ภาษาไทย
+
+1. โหลด `Yapanese-Setup` จาก[หน้า Releases](https://github.com/IndyIsaac/yapanese/releases/latest) แล้วติดตั้ง ไม่ต้องใช้สิทธิ์ admin
+2. Windows จะเตือนเพราะตัวติดตั้งยังไม่ได้เซ็นรับรอง กด More info แล้วกด Run anyway
+3. เปิดแอปครั้งแรก กดปุ่มเดียวให้มันตั้งค่าตัวถอดเสียง รอราวหนึ่งนาที
+4. กด **TH** ที่มุมขวาบนของหน้าต่าง แอปจะถามก่อนโหลดโมเดลภาษาไทย (2.5 GB โหลดครั้งเดียว)
+
+ปุ่ม **EN** กับ **TH** กดเปิดปิดแยกกันได้ ติดทั้งคู่คือโหมดไทยปนอังกฤษ ติด **TH** อย่างเดียวสำหรับพูดไทยล้วน
+ติด **EN** อย่างเดียวสำหรับพูดอังกฤษล้วน ซึ่งแม่นที่สุด
+
+### บอกกันตรงๆ
+
+- ภาษาไทยล้วน ในชุดทดสอบของเราผิดราว 6 ตัวอักษรจากทุก 100 ตัว
+- ไทยปนอังกฤษยังเป็นเรื่องที่ยากที่สุด คำอังกฤษบางคำอาจออกมาเป็นตัวไทยตามเสียง คำที่ใช้บ่อยใส่ไว้ใน Word fixes ได้
+- ตัวเลขออกมาเป็นคำ เช่น หนึ่งพัน ไม่ใช่ 1,000
+- ใช้ได้เฉพาะ Windows 10 และ 11 แบบ 64-bit
+
+เจอปัญหาหรืออยากได้อะไรเพิ่ม [เปิด issue](https://github.com/IndyIsaac/yapanese/issues) เป็นภาษาไทยได้เลย
 
 ## Speed
 
@@ -179,7 +218,7 @@ Default shortcut is **Ctrl + Win**, changeable in Settings.
 | **Ctrl + Alt + M** | Starts or stops a meeting transcript |
 
 Click the `EN` badge on the dictation pill to cycle English → Thai → both
-(`E+T`). Use English-only when you speak only English: it is the most
+(`E+T`), or use the `EN` and `TH` chips at the top of the main window. Use English-only when you speak only English: it is the most
 accurate. Turn on both when you mix the two, even inside one sentence.
 
 ## How it works
@@ -321,6 +360,10 @@ can act on.
   laptop speakers rather than headphones, some of the call leaks into your
   mic; those lines are removed by sound level and listed at the end of the
   transcript so you can check them.
+- **Thai is good, mixed is harder.** On our own test set, Thai alone comes out
+  with about 6 % of characters wrong. Thai and English in one sentence is the
+  hardest case: English words inside Thai speech sometimes come out spelled in
+  Thai script.
 - **Thai writes numbers as words** (หนึ่งพัน, not 1,000), and brand or place
   names may come out the way they sound. Word fixes cover the ones you use.
 
@@ -351,7 +394,9 @@ for exactly this reason.
 
 Built on [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by Georgi
 Gerganov and contributors, and OpenAI's [Whisper](https://github.com/openai/whisper)
-models. Started life while porting [finnvoor/yap](https://github.com/finnvoor/yap)
+models, NVIDIA's [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+for English, and [Qwen3-ASR](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF)
+through [llama.cpp](https://github.com/ggml-org/llama.cpp) for Thai. Started life while porting [finnvoor/yap](https://github.com/finnvoor/yap)
 to Windows — hence the name.
 
 Full attribution in [THIRD-PARTY.md](THIRD-PARTY.md).
