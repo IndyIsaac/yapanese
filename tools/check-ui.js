@@ -153,6 +153,8 @@ async function run() {
   }
 
   const pal = await openPalette(false);
+  const firstRow = await js(pal, `(() => { const r = document.querySelector('#results .row'); return { action: r.classList.contains('action'), sel: r.getAttribute('aria-selected') }; })()`);
+  check('palette: with nothing typed, the first row is something you said, not an action', !firstRow.action && firstRow.sel === 'true', JSON.stringify(firstRow));
   const type = (q) => js(pal, `(() => { const i = document.getElementById('q'); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input')); })()`);
   const key = (k) => js(pal, `document.getElementById('q').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`);
   await type('deck');
@@ -178,7 +180,24 @@ async function run() {
   const empty = await openPalette(true);
   const rows = await js(empty, `[...document.querySelectorAll('#results .row')].map((r) => r.textContent.trim())`);
   check('palette: with nothing said yet it offers just the two actions', rows.length === 2 && /Start a meeting/.test(rows[0]) && /Open Settings/.test(rows[1]), JSON.stringify(rows));
+  const emptyEnter = await js(empty, `(() => {
+    const none = !document.querySelector('#results .row[aria-selected="true"]');
+    document.getElementById('q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return new Promise((r) => setTimeout(() => r({ none, calls: __stub.calls() }), 50));
+  })()`);
+  check('palette: Enter on an empty palette does not start a meeting', emptyEnter.none && emptyEnter.calls.length === 0, JSON.stringify(emptyEnter));
   empty.destroy();
+
+  process.env.PALETTE_DELAY = '400';
+  const slow = await openPalette(false);
+  const kept = await js(slow, `(() => {
+    __stub.emit('palette:show');
+    const i = document.getElementById('q'); i.value = 'deck'; i.dispatchEvent(new Event('input'));
+    return new Promise((r) => setTimeout(() => r({ q: i.value, marks: document.querySelectorAll('#results mark').length }), 900));
+  })()`);
+  check('palette: typing while the list loads is kept', kept.q === 'deck' && kept.marks > 0, JSON.stringify(kept));
+  slow.destroy();
+  process.env.PALETTE_DELAY = '0';
 
   console.log(failed ? `\n${failed} failed` : '\nall passed');
   app.exit(failed ? 1 : 0);

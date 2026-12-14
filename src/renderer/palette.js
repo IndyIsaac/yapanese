@@ -30,18 +30,16 @@ function render() {
   const query = q.value;
   const acts = PaletteLogic.actions(query, { meetingOn: corpus.meetingOn });
   const found = PaletteLogic.search(corpus, query);
-  rows = [...acts.map((a) => ({ type: 'action', ...a })), ...found.map((i) => ({ type: 'line', ...i }))];
-  selected = Math.min(selected, Math.max(rows.length - 1, 0));
+  // What you said comes first and is what Enter copies. Actions follow, and
+  // are never chosen until you move to one: Enter must not start a meeting.
+  rows = [...found.map((i) => ({ type: 'line', ...i })), ...acts.map((a) => ({ type: 'action', ...a }))];
+  if (!movedTo) selected = rows.length && rows[0].type === 'line' ? 0 : -1;
+  else if (selected >= rows.length) selected = rows.length - 1;
 
   let html = '';
-  if (acts.length) {
-    html += acts.map((a, i) =>
-      `<div class="row action" role="option" data-i="${i}"><span class="when"></span><span class="said">${esc(a.label)}</span></div>`).join('');
-  }
   if (found.length) {
     html += `<div class="label">${query.trim() ? 'Said' : 'Recent'}</div>`;
-    html += found.map((item, j) => {
-      const i = acts.length + j;
+    html += found.map((item, i) => {
       const title = item.kind === 'meeting' ? ` title="${esc(item.file)}"` : '';
       return `<div class="row" role="option" data-i="${i}" data-text="${esc(item.text)}"${title}>` +
         `<span class="when">${esc(whenLabel(item))}${item.speaker ? `<span class="who">${esc(item.speaker)}</span>` : ''}</span>` +
@@ -49,6 +47,11 @@ function render() {
     }).join('');
   } else if (query.trim()) {
     html += `<div class="none">Nothing you said matches that.</div>`;
+  }
+  if (acts.length) {
+    if (found.length) html += '<div class="label">Do</div>';
+    html += acts.map((a, j) =>
+      `<div class="row action" role="option" data-i="${found.length + j}"><span class="when"></span><span class="said">${esc(a.label)}</span></div>`).join('');
   }
   results.innerHTML = html;
   paintSelection();
@@ -69,13 +72,19 @@ function activate(i = selected) {
   else api.paletteCopy(row.text);
 }
 
-q.addEventListener('input', () => { selected = 0; render(); });
+/** Whether the user has moved the selection themselves since the last
+ *  keystroke in the box; only then may it rest on an action. */
+let movedTo = false;
+
+q.addEventListener('input', () => { selected = 0; movedTo = false; render(); });
 
 q.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     if (!rows.length) return;
-    selected = (selected + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    const from = selected < 0 ? (e.key === 'ArrowDown' ? -1 : 0) : selected;
+    selected = (from + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    movedTo = true;
     paintSelection();
   } else if (e.key === 'Enter') {
     e.preventDefault();
@@ -91,20 +100,26 @@ q.addEventListener('keydown', (e) => {
 
 results.addEventListener('mousemove', (e) => {
   const row = e.target.closest('.row');
-  if (row && Number(row.dataset.i) !== selected) { selected = Number(row.dataset.i); paintSelection(); }
+  if (row && Number(row.dataset.i) !== selected) { selected = Number(row.dataset.i); movedTo = true; paintSelection(); }
 });
 results.addEventListener('click', (e) => {
   const row = e.target.closest('.row');
   if (row) activate(Number(row.dataset.i));
 });
 
-/** Fresh data each time it opens: dictations and meetings change between. */
+/**
+ * Fresh data each time it opens: dictations and meetings change between.
+ * The box is cleared before the wait, never after, so anything typed while
+ * the list loads is kept.
+ */
 async function refresh() {
-  try { corpus = await api.getPaletteCorpus(); } catch { /* keep what we had */ }
   q.value = '';
   selected = 0;
+  movedTo = false;
   render();
   q.focus();
+  try { corpus = await api.getPaletteCorpus(); } catch { /* keep what we had */ }
+  render();
 }
 
 api.on('palette:show', refresh);

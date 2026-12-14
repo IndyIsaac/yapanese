@@ -79,3 +79,21 @@ const thaiLong = 'วันนี้คุยเรื่องอาหาร�
 const ts = P.snippet(thaiLong, 'deck');
 assert.ok(ts.startsWith('…') && ts.includes('deck') && thaiLong.endsWith(ts.slice(1)), ts);
 console.log('snippet passed');
+
+// Review fixes.
+// A finished meeting is also a history entry holding the whole transcript;
+// the palette searches its lines instead, so the entry itself is skipped.
+const withMeeting = { entries: [
+  { id: 'm', kind: 'meeting', startedAt: '2026-12-15T13:00:00Z', text: 'Standup\n[0:00:01] Me: budget talk\n\nRemoved as speaker echo (check if any of these were you):\n[0:00:09] Me: secret echo' },
+  { id: 'd', startedAt: '2026-12-15T12:00:00Z', text: 'budget for the trip' },
+], meetings: [] };
+assert.deepStrictEqual(P.search(withMeeting, 'budget').map((i) => i.id), ['d']);
+assert.deepStrictEqual(P.search(withMeeting, 'secret'), []);
+assert.deepStrictEqual(P.search(withMeeting, '').map((i) => i.id), ['d']);
+// Actions need a real word start of three letters or more, so a short query
+// meant for a dictation never surfaces "Start a meeting".
+for (const q of ['e', 'in', 'a', 'ting', 'art', 'the']) assert.deepStrictEqual(P.actions(q, { meetingOn: true }), [], q);
+assert.deepStrictEqual(P.actions('mee', { meetingOn: false }).map((a) => a.id), ['meeting']);
+assert.deepStrictEqual(P.actions('sta', { meetingOn: false }).map((a) => a.id), ['meeting']);
+assert.deepStrictEqual(P.actions('set', { meetingOn: false }).map((a) => a.id), ['settings']);
+console.log('review fixes passed');

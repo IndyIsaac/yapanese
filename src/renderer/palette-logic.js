@@ -38,6 +38,9 @@
   function items(corpus) {
     const out = [];
     for (const e of corpus.entries || []) {
+      // A finished meeting is also a history entry holding the whole
+      // transcript, echo section included. Its lines come from the file.
+      if (e.kind === 'meeting') continue;
       if (!e.text || !e.text.trim()) continue;
       out.push({ kind: 'dictation', id: e.id, text: e.text, when: e.startedAt, at: Date.parse(e.startedAt) || 0 });
     }
@@ -102,8 +105,13 @@
       { id: 'meeting', label: meetingOn ? 'Stop the meeting' : 'Start a meeting' },
       { id: 'settings', label: 'Open Settings' },
     ];
+    // A word start of three letters or more: a short query meant for a
+    // dictation ("e", "in") must never surface "Start a meeting".
     const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
-    return all.filter((a) => terms.every((t) => a.label.toLowerCase().includes(t)));
+    return all.filter((a) => {
+      const words = a.label.toLowerCase().split(' ').filter((w) => w !== 'a' && w !== 'the');
+      return terms.every((t) => t.length >= 3 && words.some((w) => w.startsWith(t)));
+    });
   }
 
   const api = { parseMeeting, meetingDate, search, actions, snippet, REMOVED_HEADING };

@@ -40,3 +40,11 @@ assert.deepStrictEqual(['idle', 'recording', 'transcribing', 'error', 'done'].ma
 assert.deepStrictEqual(L.MODE_LABEL, { en: 'EN', th: 'TH', 'th-en': 'E+T' });
 
 console.log('all passed');
+
+// Review fix: one unbroken run longer than the space is cut by grapheme, so a
+// tone mark never loses its consonant.
+const run = 'ก้'.repeat(24);
+const cut = L.preview(run, 26).slice(0, -1);
+assert.ok(run.startsWith(cut) && cut.length > 0, cut);
+assert.ok([...new Intl.Segmenter('th', { granularity: 'grapheme' }).segment(run)].some((g) => g.index === cut.length), `cut inside a grapheme: ${cut.length}`);
+console.log('grapheme passed');

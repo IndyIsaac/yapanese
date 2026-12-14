@@ -10,6 +10,7 @@
   // segmenter's word boundaries. Cutting anywhere else can strand a vowel or
   // tone mark from the consonant it sits on.
   const segmenter = new Intl.Segmenter('th', { granularity: 'word' });
+  const graphemes = new Intl.Segmenter('th', { granularity: 'grapheme' });
 
   const MODE_LABEL = { en: 'EN', th: 'TH', 'th-en': 'E+T' };
 
@@ -34,7 +35,10 @@
       end = next;
     }
     // One word longer than the whole space: show its start rather than nothing.
-    const kept = end > 0 ? s.slice(0, end).trimEnd() : Array.from(s).slice(0, maxChars - 1).join('');
+    // Cut by grapheme even then, so a tone mark keeps its consonant.
+    let g = 0;
+    if (end === 0) for (const c of graphemes.segment(s)) { if (c.index + c.segment.length > maxChars - 1) break; g = c.index + c.segment.length; }
+    const kept = end > 0 ? s.slice(0, end).trimEnd() : s.slice(0, g);
     return `${kept}…`;
   }
 

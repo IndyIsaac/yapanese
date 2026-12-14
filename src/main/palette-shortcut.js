@@ -9,7 +9,10 @@ const PALETTE_FALLBACKS = ['Control+Alt+Space', 'Control+Shift+Space', 'Control+
 /** The first combo `tryRegister` accepts, or null when every one is taken. */
 function registerFirst(wanted, fallbacks, tryRegister) {
   const order = [wanted, ...fallbacks.filter((c) => c !== wanted)].filter(Boolean);
-  for (const combo of order) if (tryRegister(combo)) return combo;
+  for (const combo of order) {
+    // A value Electron rejects (a hand-edited setting) counts as taken.
+    try { if (tryRegister(combo)) return combo; } catch { /* try the next */ }
+  }
   return null;
 }
 

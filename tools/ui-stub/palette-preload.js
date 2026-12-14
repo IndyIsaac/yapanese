@@ -29,7 +29,10 @@ const handlers = {};
 const calls = [];
 contextBridge.exposeInMainWorld('yapanese', {
   on: (channel, fn) => { (handlers[channel] ||= []).push(fn); return () => {}; },
-  getPaletteCorpus: async () => (process.env.PALETTE_EMPTY === '1' ? EMPTY : CORPUS),
+  getPaletteCorpus: async () => {
+    await new Promise((r) => setTimeout(r, Number(process.env.PALETTE_DELAY || 0)));
+    return process.env.PALETTE_EMPTY === '1' ? EMPTY : CORPUS;
+  },
   paletteCopy: async (text) => { calls.push(['copy', text]); return true; },
   paletteAction: async (id) => { calls.push(['action', id]); return true; },
   paletteHide: async () => { calls.push(['hide']); return true; },

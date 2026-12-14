@@ -22,3 +22,8 @@ console.log('all passed');
 const { DEFAULT_SETTINGS } = require('../src/main/store');
 assert.strictEqual(DEFAULT_SETTINGS.paletteShortcut, 'Control+Alt+Space');
 console.log('default passed');
+
+// Review fix: a value Electron rejects (a hand-edited setting) counts as taken
+// rather than throwing out of startup.
+assert.strictEqual(registerFirst('Bogus+Key', PALETTE_FALLBACKS, (c) => { if (c === 'Bogus+Key') throw new Error('bad accelerator'); return true; }), 'Control+Alt+Space');
+console.log('throw passed');
