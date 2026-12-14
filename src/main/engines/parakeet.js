@@ -5,27 +5,38 @@ const { Worker } = require('node:worker_threads');
 
 /**
  * Merge sherpa tokens + timestamps (seconds) into words. A token starting with
- * the SentencePiece mark or a space begins a new word. A word ends where the
- * next one starts; the last ends 0.2 s after its final token.
+ * the SentencePiece mark or a space begins a new word. With durations (TDT
+ * gives one per token) a word ends where its last token's sound ends, so a
+ * pause after it stays a pause: meeting mode needs that to split lines and to
+ * take a voiceprint of the word rather than the silence after it. Without
+ * durations a word ends where the next one starts, the last 0.2 s after its
+ * final token.
  */
-function tokensToWords(tokens, timestamps) {
+function tokensToWords(tokens, timestamps, durations) {
   if (!Array.isArray(tokens) || !timestamps || tokens.length === 0 || timestamps.length < tokens.length) return [];
+  const hasDur = durations && durations.length >= tokens.length;
   const raw = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = String(tokens[i]);
     const startsWord = t.startsWith('\u2581') || t.startsWith(' ') || raw.length === 0;
     const piece = t.replace(/^[\u2581 ]+/, '');
-    if (startsWord) raw.push({ start: timestamps[i], last: timestamps[i], text: piece });
+    const soundEnd = hasDur ? timestamps[i] + Math.max(0, durations[i]) : null;
+    if (startsWord) raw.push({ start: timestamps[i], last: timestamps[i], soundEnd, text: piece });
     else {
       const w = raw[raw.length - 1];
       w.text += piece;
       w.last = timestamps[i];
+      if (hasDur) w.soundEnd = soundEnd;
     }
   }
   const words = [];
   raw.forEach((w, i) => {
     if (!w.text) return;
-    const endSec = i + 1 < raw.length ? raw[i + 1].start : w.last + 0.2;
+    const next = i + 1 < raw.length ? raw[i + 1].start : null;
+    let endSec;
+    if (hasDur) endSec = next != null ? Math.min(w.soundEnd, next) : w.soundEnd;
+    else endSec = next != null ? next : w.last + 0.2;
+    if (endSec <= w.start) endSec = w.start + 0.04;
     words.push({ startMs: Math.round(w.start * 1000), endMs: Math.round(endSec * 1000), text: w.text });
   });
   return words;
@@ -98,7 +109,7 @@ function createParakeetEngine(modelDir, { workerPath = path.join(__dirname, 'par
         try { rec.w.postMessage({ id, wavPath }); } catch (err) { rec.pending.delete(id); resolve({ ok: false, error: err.message }); }
       });
       if (!reply.ok) return done({ ok: false, error: reply.error, ...(reply.closed ? { closed: true } : {}) });
-      const words = tokensToWords(reply.tokens, reply.timestamps);
+      const words = tokensToWords(reply.tokens, reply.timestamps, reply.durations);
       return done({ ok: true, text: reply.text, ...(words.length ? { words } : {}) });
     } catch (err) {
       return done({ ok: false, error: err.message });

@@ -123,6 +123,15 @@ test('tokensToWords merges pieces at word starts', () => {
     { startMs: 500, endMs: 1100, text: 'there.' },
   ]);
 });
+test('tokensToWords ends a word where its sound ends when durations are given', () => {
+  // "Yeah." then a 1.5 s pause: the word must not stretch over the silence, or a
+  // one-word reply gets a voiceprint of mostly silence and pauses never split lines.
+  assert.deepEqual(tokensToWords(['▁Ye', 'ah', '.', '▁So', '▁anyway'], [0.4, 0.48, 0.64, 2.2, 2.36], [0.08, 0.16, 0.08, 0.16, 0.32]), [
+    { startMs: 400, endMs: 720, text: 'Yeah.' },
+    { startMs: 2200, endMs: 2360, text: 'So' },
+    { startMs: 2360, endMs: 2680, text: 'anyway' },
+  ]);
+});
 test('tokensToWords handles empty and mismatched input', () => {
   assert.deepEqual(tokensToWords([], []), []);
   assert.deepEqual(tokensToWords(undefined, undefined), []);

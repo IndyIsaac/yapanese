@@ -66,6 +66,7 @@ parentPort.on('message', (msg) => {
     parentPort.postMessage({
       id, ok: true, text: String(r.text || '').trim(),
       tokens: r.tokens || [], timestamps: Array.from(r.timestamps || []),
+      durations: Array.from(r.durations || []),
     });
   } catch (err) {
     parentPort.postMessage({ id, ok: false, error: err.message });
