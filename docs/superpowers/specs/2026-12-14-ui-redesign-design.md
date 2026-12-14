@@ -161,20 +161,17 @@ Each release goes out the usual way:
 Approved 2026-12-14. The README is aimed at Thai people looking for this kind of tool. They search
 in Thai, and few tools handle English and Thai in one sentence.
 
-- **First screen is bilingual.**
-  - A Thai headline sits above the English one: "พิมพ์ด้วยเสียง ไทยปนอังกฤษได้ในประโยคเดียว ฟรี
-    ออฟไลน์ บน Windows".
-  - Under it, a link to the full Thai page, `README.th.md` ("อ่านภาษาไทย").
-- **`README.th.md`, a full Thai version.**
-  - Written as Thai people write for each other, casual and Tinglish-friendly, not translated
-    word for word.
-  - It uses the words people actually search for, in normal sentences: พิมพ์ด้วยเสียง,
-    แปลงเสียงเป็นข้อความ, ถอดเสียงการประชุม, ไทยปนอังกฤษ, ใช้ออฟไลน์, ฟรี โอเพนซอร์ส.
+- **One README, in English, with Thai where it matters.** Changed 2026-12-15 at Indy's call: a repo
+  shows one README, so there is no `README.th.md`.
+  - The header carries a Thai line under the English one ("พิมพ์ด้วยเสียงบน Windows พูดไทยปนอังกฤษ
+    ในประโยคเดียวได้ ฟรี ไม่ส่งเสียงขึ้นคลาวด์") and a link to the Thai section.
+  - A section in Thai, written as Thai people write to each other: what it is, how to start Thai, and
+    the honest limits.
 - **Proof up front.**
   - The demo GIF shows a mixed sentence going in and coming out with the Thai in red, as in the
     0.5.0 look.
   - One screenshot of Today in each theme.
-- **An honest comparison** with what Thai users already know, such as phone voice typing and paid
+- **An honest comparison** (deferred: not in the first README pass) with what Thai users already know, such as phone voice typing and paid
   dictation apps.
   - Each claim gets checked against the other product's own docs at write time.
   - Nothing goes in that can't be verified.
