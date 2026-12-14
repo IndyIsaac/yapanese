@@ -13,7 +13,7 @@
 //   active  held, writing…, and errors
 //   wide    done: the first words of what was pasted
 
-const HUD_WIDTH = { rest: 68, active: 164, wide: 300 };
+const HUD_WIDTH = { rest: 68, active: 196, wide: 300 };
 const HUD_HEIGHT = 42;
 const FORMS = Object.keys(HUD_WIDTH);
 

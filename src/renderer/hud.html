@@ -17,222 +17,157 @@
     cursor: default;
   }
 
-  /* The window is a fixed 164x42 and this fills it, so the pill lands in the
-     middle with room around it for the shadow. Nothing here is measured and
-     nothing asks the window to resize: the pill is the same shape whatever it
-     is doing, which is the point — starting a recording should bring the
-     indicator to life, not replace it with something twice the size. */
+  /* The window is one of three named sizes (src/main/hud-geometry.js) and this
+     fills it, so the island lands in the middle with room for its shadow.
+     Nothing here is measured and nothing asks the window to resize. */
   #wrap { width: 100%; height: 100%; display: grid; place-items: center; }
 
-  /* Resting width. `wide` is the recording form; the difference between the
-     two is a straight width transition, and because the window is centred on
-     the same point in both, the pill blooms outwards from the badge rather
-     than unrolling to one side.
-
-     overflow: hidden is what makes the bloom look deliberate — the contents
-     are already laid out at full width and get revealed as the pill opens,
-     instead of appearing all at once at the end. */
+  /* The island: a black capsule, the same in light and dark mode. It grows
+     outwards from its own centre because the window is centred on the same
+     point in every form. overflow: hidden makes the growth look deliberate:
+     the contents are laid out at full width and revealed as it opens. */
   .pill {
-    width: 48px;
-    height: 26px;
+    --ink: #e6ece9;
+    --dim: #8b9996;
+    --thai: #ff6a4d;
+    --amber: #f2b544;
+    width: 58px;
+    height: 28px;
     overflow: hidden;
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 0 10px;
+    padding: 0 11px;
     border-radius: 999px;
-    background: rgba(19, 19, 21, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    backdrop-filter: blur(18px) saturate(1.3);
-    box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.75), 0 1px 4px rgba(0, 0, 0, 0.45);
-    color: #f4f4f5;
+    background: rgba(11, 13, 16, 0.94);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+                0 10px 26px -8px rgba(0, 0, 0, 0.7), 0 1px 4px rgba(0, 0, 0, 0.4);
+    color: var(--ink);
     cursor: grab;
     transform: translateY(6px) scale(0.98);
     opacity: 0;
-    transition: width 180ms cubic-bezier(.22,1,.36,1),
-                transform 220ms cubic-bezier(.22,1,.36,1), opacity 170ms ease-out;
+    transition: width 200ms cubic-bezier(.22,1,.36,1),
+                transform 220ms cubic-bezier(.22,1,.36,1), opacity 170ms ease-out,
+                background 200ms ease, box-shadow 200ms ease;
   }
-  .pill.wide { width: 144px; }
-  .pill:not(.wide) { width: 58px; }
+  .pill[data-form='active'] { width: 176px; }
+  .pill[data-form='wide'] { width: 280px; }
   .pill.in { transform: none; opacity: 1; }
-  /* Language badge: shown where the microphone sits while the pill rests. */
-  .lang {
-    all: unset; flex: 0 0 auto; cursor: pointer; font: 600 10px/1 'Geist Mono', "Segoe UI", sans-serif;
-    letter-spacing: .06em; color: #f1f1f4; padding: 3px 2px;
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7), 0 1px 1px rgba(0, 0, 0, 0.6);
-  }
-  .lang:hover { color: #fff; }
-  .pill:not([data-state='idle']) .lang { cursor: grab; pointer-events: none; }
-  /* No width transition while being dragged — a resize arriving mid-drag would
-     animate the pill out from under the cursor. */
+  /* No width transition while being dragged: a resize arriving mid-drag would
+     animate the island out from under the cursor. */
   .pill.dragging { cursor: grabbing; transition: none; }
 
-  /* The badge shows a microphone; the full pill shows the meter and the clock.
-     Both are in the markup at all times so the bloom reveals a finished layout
-     rather than building one as it opens. */
-  .mic { display: flex; align-items: center; color: #8b8b95; flex: 0 0 auto; }
-  .pill.wide .mic,
-  .pill.wide .lang,
-  .pill:not(.wide) .mic,
-  .pill:not(.wide) .body,
-  .pill:not(.wide) .time { display: none; }
-
-  /* Resting, it is a marker rather than a status bar — quiet enough to leave
-     on screen all day, and it says nothing, because a word that reads "Ready"
-     all day is just noise. A light and a microphone are the whole message.
-
-     The chrome recedes, not the pill. Fading the whole element with `opacity`
-     takes the green dot down with it, and a status light you have to squint at
-     is not doing its job — a child cannot be more opaque than its parent. So
-     the background, the border and the shadow are dialled back individually
-     and the dot is left alone. */
+  /* Resting, the chrome recedes and the dot does not: fading the whole
+     element would take the status light down with it. */
   .pill[data-state='idle'] {
-    background: rgba(19, 19, 21, 0.52);
-    border-color: rgba(255, 255, 255, 0.05);
-    box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.55);
-    transition: width 180ms cubic-bezier(.22,1,.36,1),
-                transform 220ms cubic-bezier(.22,1,.36,1), opacity 170ms ease-out,
-                background 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
+    background: rgba(11, 13, 16, 0.62);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), 0 6px 16px -8px rgba(0, 0, 0, 0.5);
   }
-  .pill[data-state='idle'] .mic { color: #6f7079; transition: color 200ms ease; }
-  .pill[data-state='idle']:hover .mic { color: #a6a6b0; }
   .pill[data-state='idle']:hover.in,
   .pill[data-ready='false'][data-state='idle'] {
-    background: rgba(19, 19, 21, 0.92);
-    border-color: rgba(255, 255, 255, 0.09);
-    box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.75), 0 1px 4px rgba(0, 0, 0, 0.45);
+    background: rgba(11, 13, 16, 0.94);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+                0 10px 26px -8px rgba(0, 0, 0, 0.7), 0 1px 4px rgba(0, 0, 0, 0.4);
   }
 
-  /* Unfinished setup is not a resting state — the app cannot do its job — so
-     it does not get to recede like an idle one. */
-  .pill[data-ready='false'][data-state='idle'] .lamp {
-    background: #f2b544;
-    animation: breathe 2.4s ease-in-out infinite;
-  }
-  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-  /* ------------------------------------------------------------ the lamp */
+  /* ------------------------------------------------------------ the dot */
   .lamp {
-    width: 8px; height: 8px; border-radius: 50%;
+    width: 7px; height: 7px; border-radius: 50%;
     flex: 0 0 auto;
-    background: #6b6b74;
+    background: var(--dim);
     transition: background 160ms ease;
   }
-  /* Green at rest: the app is up and listening for the shortcut. It shares a
-     colour with a finished transcription, which cannot be confused with it —
-     that one arrives with words beside it and at full opacity. */
-  .pill[data-state='idle'] .lamp { background: #4ade80; }
+  /* Red only ever means Thai, so recording is a white dot that breathes. */
   .pill[data-state='recording'] .lamp {
-    background: #e8422f;
-    box-shadow: 0 0 0 0 rgba(232, 66, 47, 0.55);
+    background: #fff;
     animation: ping 1.8s cubic-bezier(.22,1,.36,1) infinite;
   }
-  /* The ring stops at 5px. The pill clips its contents so the bloom looks
-     right, and a wider ring would be sliced off against the pill's edge. */
   @keyframes ping {
-    0%   { box-shadow: 0 0 0 0 rgba(232,66,47,.5); }
-    70%  { box-shadow: 0 0 0 5px rgba(232,66,47,0); }
-    100% { box-shadow: 0 0 0 0 rgba(232,66,47,0); }
+    0%   { box-shadow: 0 0 0 0 rgba(255,255,255,.45); }
+    70%  { box-shadow: 0 0 0 5px rgba(255,255,255,0); }
+    100% { box-shadow: 0 0 0 0 rgba(255,255,255,0); }
   }
-  .pill[data-state='transcribing'] .lamp { background: #f2b544; }
-  .pill[data-state='done'] .lamp { background: #4ade80; }
-  .pill[data-state='error'] .lamp { background: #e8422f; }
+  /* Locked recording keeps a steady ring, so a glance tells you whether it
+     stops when you let go or keeps running. */
+  .pill[data-locked='true'] .lamp { animation: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28); }
+  .pill[data-state='transcribing'] .lamp { background: var(--ink); animation: breathe 1.2s ease-in-out infinite; }
+  .pill[data-state='done'] .lamp { display: none; }
+  .pill[data-state='error'] .lamp,
+  .pill[data-ready='false'][data-state='idle'] .lamp { background: var(--amber); }
+  .pill[data-ready='false'][data-state='idle'] .lamp { animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-  /* Locked recording gets a steady ring instead of the pulse, so a glance
-     tells you whether it stops when you let go or keeps running. */
-  .pill[data-locked='true'] .lamp {
-    animation: none;
-    box-shadow: 0 0 0 3px rgba(232, 66, 47, 0.30);
+  /* ------------------------------------------------------- the language */
+  .lang {
+    all: unset; flex: 0 0 auto; cursor: pointer;
+    font: 600 10px/1 'Geist Mono', 'Segoe UI', sans-serif;
+    letter-spacing: .06em; color: var(--ink); padding: 3px 0;
   }
-  .pill[data-locked='true'] { border-color: rgba(232, 66, 47, 0.45); }
+  .lang:hover { color: #fff; }
+  .pill[data-mode='th'] .lang,
+  .pill[data-mode='th-en'] .lang { color: var(--thai); }
+  .pill:not([data-state='idle']) .lang { cursor: grab; pointer-events: none; }
+  .pill[data-state='done'] .lang,
+  .pill[data-state='error'] .lang { display: none; }
 
   /* ------------------------------------------------------------ the body */
-  /* One slot, shared. The meter lives here while there is audio to show and
-     a message takes its place when there is something to say, so neither can
-     push the other along and change the width. */
+  /* One slot, shared: the meter while there is audio to show, a message when
+     there is something to say. */
   .body { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
+  .pill[data-form='rest'] .body,
+  .pill[data-form='rest'] .time { display: none; }
 
   .meter { display: flex; align-items: center; gap: 2px; height: 14px; flex: 0 0 auto; }
   .meter i {
-    display: block;
-    width: 2px;
-    min-height: 2px;
-    border-radius: 1px;
-    background: #e8422f;
-    transform-origin: center;
+    display: block; width: 2px; min-height: 2px; border-radius: 1px;
+    background: var(--ink);
     transition: height 70ms linear, opacity 200ms ease;
-  }
-  /* Transcribing has no live signal to show, but going still reads as
-     "nothing is happening". The bars run as a travelling wave instead. */
-  .pill[data-state='transcribing'] .meter i {
-    background: #f2b544;
-    transition: none;
-    animation: work 1.15s ease-in-out infinite;
-    animation-delay: calc(var(--i, 0) * 40ms);
-  }
-  @keyframes work {
-    0%, 100% { transform: scaleY(1); opacity: 0.3; }
-    45%      { transform: scaleY(3.6); opacity: 1; }
   }
 
   .msg {
-    font-size: 10.5px;
-    line-height: 1;
-    letter-spacing: 0.01em;
-    width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: #b4b4bb;
+    font-size: 11px; line-height: 1.2;
+    width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--ink);
   }
-  .pill[data-state='error'] .msg { color: #ff8b7a; }
-  .pill[data-state='done'] .msg { color: #a7e8bd; }
-
-  /* A message and a meter never occupy the slot at the same time. */
   .msg[hidden] { display: none; }
   .body:has(.msg:not([hidden])) .meter { display: none; }
+  .pill[data-state='transcribing'] .msg { color: var(--dim); font-style: italic; }
+  .pill[data-state='error'] .msg { color: var(--amber); }
+
+  /* Done: ✓, the first words of what was pasted, and how many there were. */
+  .msg .tick { color: var(--ink); margin-right: 6px; }
+  .msg .verb { color: var(--dim); margin-right: 6px; }
+  .msg .said { font: 400 13px/1.2 'Newsreader', 'Noto Serif Thai', Georgia, serif; }
+  .msg .said .th { color: var(--thai); font-family: 'Noto Serif Thai', 'Newsreader', serif; }
+  .msg .count { font: 400 10px/1 'Geist Mono', monospace; color: var(--dim); margin-left: 6px; }
 
   /* ------------------------------------------------------------ the clock */
   .time {
-    font-size: 10.5px;
-    line-height: 1;
-    color: #f4f4f5;
+    font: 400 10.5px/1 'Geist Mono', monospace;
+    color: var(--ink);
     font-variant-numeric: tabular-nums;
-    min-width: 30px;
-    text-align: right;
-    flex: 0 0 auto;
+    min-width: 30px; text-align: right; flex: 0 0 auto;
   }
-  /* Hidden rather than removed while idle, so the meter sits in exactly the
-     position it will occupy once recording starts and nothing shifts under
-     the eye at the moment the user begins talking. */
   .pill[data-state='idle'] .time { visibility: hidden; }
-  /* Removed outright once there is a message, which then gets the full width
-     — the pill is the same size either way, only its insides differ. */
+  .pill[data-state='transcribing'] .time,
   .pill[data-state='done'] .time,
   .pill[data-state='error'] .time { display: none; }
 </style>
 </head>
 <body>
   <div id="wrap">
-    <div class="pill" id="pill" data-state="idle">
+    <div class="pill" id="pill" data-state="idle" data-form="rest" data-mode="en">
       <span class="lamp"></span>
-      <span class="mic" aria-hidden="true">
-        <svg width="11" height="14" viewBox="0 0 11 14" fill="none"
-             stroke="currentColor" stroke-width="1.1"
-             stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3.6" y="0.9" width="3.8" height="7" rx="1.9"/>
-          <path d="M1.4 6.4v0.6a4.1 4.1 0 0 0 8.2 0v-0.6"/>
-          <path d="M5.5 11.1v2"/>
-        </svg>
-      </span>
-      <button type="button" class="lang" id="lang" title="Language: English. Click to switch.">EN</button>
       <span class="body">
         <span class="meter" id="meter"></span>
         <span class="msg" id="msg" hidden></span>
       </span>
       <span class="time" id="time">0:00</span>
+      <button type="button" class="lang" id="lang" title="Language: English. Click to switch.">EN</button>
     </div>
   </div>
+  <script src="./page-logic.js"></script>
+  <script src="./island-logic.js"></script>
   <script src="./hud.js"></script>
 </body>
 </html>

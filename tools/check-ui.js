@@ -36,6 +36,20 @@ async function open(w, h, theme) {
 }
 const js = (win, code) => win.webContents.executeJavaScript(code);
 
+async function openHud(theme) {
+  nativeTheme.themeSource = theme;
+  const win = new BrowserWindow({
+    width: 300, height: 60, show: false, transparent: true, frame: false,
+    webPreferences: { preload: path.join(__dirname, 'ui-stub', 'hud-preload.js'), contextIsolation: true },
+  });
+  await win.loadFile(path.join(__dirname, '..', 'src', 'renderer', 'hud.html'));
+  // A hidden window renders no frames, so transitions never finish; the probes
+  // check end states, not the animation.
+  await win.webContents.insertCSS('*, *::before, *::after { transition: none !important; }');
+  await new Promise((r) => setTimeout(r, 400));
+  return win;
+}
+
 async function run() {
   const dark = await open(940, 660, 'dark');
   const scheme = await js(dark, 'getComputedStyle(document.documentElement).colorScheme');
@@ -81,6 +95,51 @@ async function run() {
   })()`);
   check('focusing the window on the same day does not redraw the lists', focusCost, 'rows were rebuilt');
   narrow.destroy();
+
+  for (const theme of ['light', 'dark']) {
+    const hud = await openHud(theme);
+    const idle = await js(hud, `(() => {
+      const p = document.getElementById('pill'), lamp = p.querySelector('.lamp'), lang = document.getElementById('lang');
+      return { bg: getComputedStyle(p).backgroundColor, lamp: getComputedStyle(lamp).backgroundColor,
+               label: lang.textContent, labelColor: getComputedStyle(lang).color };
+    })()`);
+    check(`island (${theme}): a black capsule in either theme`, /^rgba?\(11, 13, 16/.test(idle.bg), idle.bg);
+    if (theme === 'dark') {
+      check('island: the idle dot is grey', idle.lamp === 'rgb(139, 153, 150)', idle.lamp);
+      check('island: the mixed-mode label reads E+T in Thai red', idle.label === 'E+T' && idle.labelColor === 'rgb(255, 106, 77)', JSON.stringify(idle));
+
+      const text = 'ส่ง deck ก่อนเที่ยงนะ';
+      const done = await js(hud, `(() => {
+        __stub.emit('state', { state: 'idle', delivered: 'pasted', text: ${JSON.stringify(text)} });
+        const m = document.getElementById('msg');
+        return { forms: __stub.forms(), th: !!m.querySelector('span.th'), text: m.textContent,
+                 want: IslandLogic.countWords(${JSON.stringify(text)}) };
+      })()`);
+      check('island: done asks for the wide form', done.forms[done.forms.length - 1] === 'wide', JSON.stringify(done.forms));
+      check('island: done shows a tick, the words with Thai marked, and the word count',
+        done.th && done.text.includes('✓') && done.text.includes(`${done.want} words`), JSON.stringify(done));
+
+      const held = await js(hud, `(() => {
+        setState('recording');
+        return new Promise((r) => setTimeout(r, 300)).then(() => {
+        const lamp = getComputedStyle(document.querySelector('#pill .lamp')).backgroundColor;
+        const bar = getComputedStyle(document.querySelector('#meter i')).backgroundColor;
+        return { lamp, bar };
+      }); })()`);
+      check('island: the held dot is white, never Thai red', held.lamp === 'rgb(255, 255, 255)', held.lamp);
+      check('island: the level bars are not red', !/255, 106, 77|232, 66, 47/.test(held.bar), held.bar);
+
+      const writing = await js(hud, `(() => { setState('transcribing'); return document.getElementById('msg').textContent; })()`);
+      check('island: processing reads "writing…"', writing === 'writing…', writing);
+
+      const amber = await js(hud, `(() => {
+        setState('idle'); __stub.emit('readiness', { ready: false });
+        return new Promise((r) => setTimeout(r, 300)).then(() => getComputedStyle(document.querySelector('#pill .lamp')).backgroundColor);
+      })()`);
+      check('island: unfinished setup turns the dot amber', amber === 'rgb(242, 181, 68)', amber);
+    }
+    hud.destroy();
+  }
 
   console.log(failed ? `\n${failed} failed` : '\nall passed');
   app.exit(failed ? 1 : 0);

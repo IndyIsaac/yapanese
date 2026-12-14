@@ -105,28 +105,32 @@ const FORM_MS = 180;
 let form = 'rest';
 let formTimer = null;
 
+const FORM_ORDER = { rest: 0, active: 1, wide: 2 };
+
 function setForm(next) {
   if (next === form) return;
+  const growing = FORM_ORDER[next] > FORM_ORDER[form];
   form = next;
   clearTimeout(formTimer);
 
-  if (next === 'active') {
-    api.hudForm('active');
-    // A frame's grace for the window to actually be wider. Widening the pill
-    // in the same tick draws it clipped for a frame or two.
+  if (growing) {
+    api.hudForm(next);
+    // A frame's grace for the window to actually be wider. Widening the
+    // island in the same tick draws it clipped for a frame or two.
     formTimer = setTimeout(() => {
-      if (form === 'active') pill.classList.add('wide');
+      if (form === next) pill.dataset.form = next;
     }, 20);
   } else {
-    pill.classList.remove('wide');
+    pill.dataset.form = next;
     formTimer = setTimeout(() => {
-      if (form === 'rest') api.hudForm('rest');
+      if (form === next) api.hudForm(next);
     }, FORM_MS + 60);
   }
 }
 
 function setState(state, message) {
   pill.dataset.state = state;
+  if (state === 'transcribing' && !message) message = 'writing…';
   msgEl.hidden = !message;
   if (message) {
     msgEl.textContent = message.length > MSG_MAX ? `${message.slice(0, MSG_MAX - 1)}…` : message;
@@ -134,7 +138,23 @@ function setState(state, message) {
   }
   // Idle is the badge. Everything else — recording, transcribing, and the
   // moment a result is being reported — needs the room.
-  setForm(state === 'idle' ? 'rest' : 'active');
+  setForm(IslandLogic.formFor(state));
+}
+
+/**
+ * The result: ✓ and the first words of what was pasted, Thai in red, then the
+ * word count. A copied result leads with "Copied", because the user still has
+ * to paste it; clicking the island opens the full text.
+ */
+function showDone({ text, delivered }) {
+  const line = IslandLogic.doneLine({ text, delivered });
+  const said = PageLogic.renderWords(IslandLogic.preview(text, 26));
+  const count = `${line.words} word${line.words === 1 ? '' : 's'}`;
+  setState('done');
+  msgEl.hidden = false;
+  msgEl.title = String(text || '').trim();
+  msgEl.innerHTML = (line.verb === 'Copied' ? '<span class="verb">Copied</span>' : '<span class="tick">✓</span>') +
+    (line.words ? `<span class="said">${said}</span><span class="count">· ${count}</span>` : '');
 }
 
 function show() {
@@ -549,6 +569,7 @@ const BADGE_NAME = { en: 'English', th: 'Thai', 'th-en': 'Thai + English (mixed)
 function applyLanguage(st) {
   const mode = BADGE[st.mode] ? st.mode : 'en';
   langBadge.textContent = BADGE[mode];
+  pill.dataset.mode = mode;
   const dl = st.downloading;
   langBadge.title = `Language: ${BADGE_NAME[mode]}${dl && mode !== 'en' ? ' (downloading the Thai model, standard model for now)' : ''}. Click to switch.`;
 }
@@ -615,7 +636,7 @@ api.on('lock', (locked) => {
  *  A pasted transcript is already where it was wanted, so the confirmation
  *  can be brief. A copied one is a job the user still has to finish, and it
  *  should not expire while they are still looking away from the screen. */
-const LINGER_PASTED = 2200;
+const LINGER_PASTED = 2500;
 const LINGER_COPIED = 7000;
 
 let lastLinger = LINGER_PASTED;
@@ -632,15 +653,8 @@ api.on('state', ({ state, error, delivered, text }) => {
     return;
   }
 
-  const trimmed = (text || '').trim();
-  const words = trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
-  const pasted = delivered === 'pasted';
-  const verb = pasted ? 'Pasted' : 'Copied';
-
-  // "Copied · 34 words" is the answer to the question actually being asked —
-  // did it hear me — and it fits. The transcript itself does not, at this
-  // width; clicking the pill opens it.
-  setState('done', words ? `${verb} · ${words} word${words === 1 ? '' : 's'}` : verb);
+  const pasted = delivered !== 'copied';
+  showDone({ text, delivered });
   show();
   lastLinger = pasted ? LINGER_PASTED : LINGER_COPIED;
   later(settle, lastLinger);
