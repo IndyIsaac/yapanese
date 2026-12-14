@@ -347,6 +347,22 @@ function createHud() {
   hud.webContents.on('render-process-gone', (_e, details) => log('hud: RENDERER GONE', details));
 }
 
+/**
+ * A language change that would start the first Thai download comes back with
+ * `confirm` instead of happening. The question is asked in the main window,
+ * whichever control asked (tray, HUD badge or the Settings chips).
+ */
+function askThai(st) {
+  if (!st || !st.confirm) return st;
+  // A tray radio clicked to Thai would otherwise stay ticked while nothing changed.
+  updateTray();
+  showMainWindow();
+  const send = () => mainWindow?.webContents.send('language:confirm', st.confirm);
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+  else send();
+  return st;
+}
+
 function showMainWindow(view) {
   if (!mainWindow) createMainWindow();
   if (view) {
@@ -559,8 +575,8 @@ function buildTrayMenu() {
       label: 'Language',
       submenu: [
         { label: 'English', type: 'radio', checked: languageMode() === 'en', click: () => language().set('en') },
-        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => language().set('th') },
-        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => language().set('th-en') },
+        { label: 'Thai', type: 'radio', checked: languageMode() === 'th', click: () => askThai(language().set('th')) },
+        { label: 'Thai + English (mixed)', type: 'radio', checked: languageMode() === 'th-en', click: () => askThai(language().set('th-en')) },
       ],
     },
     { label: 'Open meeting transcripts', click: () => {
@@ -1466,9 +1482,9 @@ function language() {
 }
 
 ipcMain.handle('language:get', () => language().state());
-ipcMain.handle('language:set', (_e, mode) => language().set(mode));
-ipcMain.handle('language:toggle', (_e, which) => language().toggle(which));   // the EN / TH chips
-ipcMain.handle('language:cycle', () => language().cycle());                   // the HUD badge
+ipcMain.handle('language:set', (_e, mode, opts) => askThai(language().set(mode, opts)));
+ipcMain.handle('language:toggle', (_e, which) => askThai(language().toggle(which)));   // the EN / TH chips
+ipcMain.handle('language:cycle', () => askThai(language().cycle()));                   // the HUD badge
 
 ipcMain.on('hud:open', () => showMainWindow('history'));
 

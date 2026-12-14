@@ -102,10 +102,19 @@ function createLanguageController({
     run.then(finish, (err) => finish({ ok: false, error: err.message }));
   }
 
-  function set(requested) {
+  /**
+   * Move to `requested`. Going from English into Thai when that would start
+   * the first download asks instead: nothing changes and the answer carries
+   * `confirm: { mode, bytes }` until the caller comes back with `confirmed`.
+   * Retries from a Thai mode never ask; the user already said yes once.
+   */
+  function set(requested, { confirmed = false } = {}) {
     if (!MODES.includes(requested)) return state();
     const next = nextModeState(mode(), requested, installed(), { downloading: !!downloading });
     const from = mode();
+    if (next.download && from === 'en' && !confirmed) {
+      return { ...state(), confirm: { mode: requested, bytes: downloadTotal() } };
+    }
     if (requested !== from) saveMode(next.mode);
     if (next.stopQwen) safe(stopQwen, 'stopping Qwen');
     if (next.stopQwen) safe(warmEnglish, 'warming the English engine');

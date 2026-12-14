@@ -530,9 +530,46 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
     return { s, ctl };
   };
   const tick = () => new Promise((r) => setImmediate(r));
+  await mgrTest('language: English to Thai with no Thai engine asks first and changes nothing', async () => {
+    const { s, ctl } = langRig({ total: 2500 });
+    const st = ctl.set('th-en');
+    assert.deepEqual(st.confirm, { mode: 'th-en', bytes: 2500 });
+    assert.deepEqual(s.saved, []);
+    assert.equal(s.installs.length, 0);
+    assert.equal(ctl.state().mode, 'en');
+    assert.deepEqual(s.calls, []);
+  });
+  await mgrTest('language: once confirmed, Thai is saved and the download starts', async () => {
+    const { s, ctl } = langRig();
+    const st = ctl.set('th-en', { confirmed: true });
+    assert.equal(st.confirm, undefined);
+    assert.deepEqual(s.saved, ['th-en']);
+    assert.equal(s.installs.length, 1);
+  });
+  await mgrTest('language: the HUD badge asks too, for the mode it would move to', async () => {
+    const { s, ctl } = langRig();
+    assert.equal(ctl.cycle().confirm.mode, 'th');
+    assert.equal(s.installs.length, 0);
+    assert.equal(ctl.toggle('th').confirm.mode, 'th-en');
+  });
+  await mgrTest('language: with a Thai engine on disk nothing is asked', async () => {
+    const { s, ctl } = langRig({ openthai: true });
+    const st = ctl.set('th');
+    assert.equal(st.confirm, undefined);
+    assert.deepEqual(s.saved, ['th']);
+  });
+  await mgrTest('language: retrying a failed download from a Thai mode does not ask again', async () => {
+    const { s, ctl } = langRig({ mode: 'th' });
+    ctl.resume();
+    s.installs[0].resolve({ ok: false, error: 'network down' });
+    await tick();
+    const st = ctl.toggle('th');
+    assert.equal(st.confirm, undefined);
+    assert.equal(s.installs.length, 2);
+  });
   await mgrTest('language: with OpenThai installed, Thai mode needs no download and warms the Thai engine', async () => {
     const { s, ctl } = langRig({ openthai: true });
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.deepEqual(s.calls, ['start']);
     assert.equal(s.installs.length, 0, 'nothing to download');
     assert.equal(ctl.state().installed, true);
@@ -542,7 +579,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
 
   await mgrTest('language: Thai on without Qwen saves the mode, downloads, toasts, and starts Qwen when done', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.deepEqual(s.saved, ['th-en']);
     assert.deepEqual(s.installs[0].opts, { extras: ['qwen'] });
     assert.deepEqual(s.toasts, [['warn', "Thai mode is downloading (2.5 GB). Using the standard model until it's ready."]]);
@@ -558,7 +595,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: a failed download keeps the mode, reports the error once, and asking again retries', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     s.installs[0].resolve({ ok: false, error: 'network down' });
     await tick();
     assert.equal(ctl.state().mode, 'th-en');
@@ -568,20 +605,20 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
     assert.equal(s.toasts.length, 2);
     assert.match(s.toasts[1][1], /network down/);
     assert.equal(s.toasts[1][0], 'error');
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs.length, 2, 'retried');
     assert.equal(ctl.state().error, null, 'error cleared while retrying');
   });
   await mgrTest('language: a download that throws is a failure too', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     s.installs[0].reject(new Error('disk full'));
     await tick();
     assert.equal(ctl.state().error, 'disk full');
   });
   await mgrTest('language: switching to English mid-download aborts it, quietly, and keeps no error', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs[0].signal.aborted, false);
     ctl.set('en');
     assert.equal(ctl.state().mode, 'en');
@@ -599,15 +636,15 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
       getMode: () => s.mode, saveMode: (m) => { s.mode = m; },
       installed: () => ({ qwen: true }), warmEnglish: () => { s.warmed++; },
     });
-    ctl.set('th-en'); assert.equal(s.warmed, 0);
+    ctl.set('th-en', { confirmed: true }); assert.equal(s.warmed, 0);
     ctl.set('en'); assert.equal(s.warmed, 1);
     ctl.set('en'); assert.equal(s.warmed, 1, 'no change, no warm');
   });
   await mgrTest('language: Thai again right after an abort starts a fresh download once the old one has stopped', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     ctl.set('en');
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs.length, 1, 'not before the aborted one ends');
     await tick();
     assert.equal(s.installs.length, 2);
@@ -617,7 +654,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   await mgrTest('language: a download that finished anyway before the abort took effect is kept', async () => {
     const { s, ctl } = langRig();
     s.autoCancel = false;
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     ctl.set('en');
     s.qwen = true; s.installs[0].resolve({ ok: true });
     await tick();
@@ -626,13 +663,13 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: Thai on twice during a download does not start a second one', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th-en'); ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true }); ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs.length, 1);
     assert.equal(s.toasts.length, 1);
   });
   await mgrTest('language: Thai on with Qwen installed starts it without a download; English stops it', async () => {
     const { s, ctl } = langRig({ qwen: true });
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs.length, 0);
     assert.deepEqual(s.calls, ['start']);
     assert.equal(s.toasts.length, 0);
@@ -641,7 +678,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: progress ticks do not call onChange (tray rebuild); real changes do', async () => {
     const { s, ctl } = langRig({ total: 1000 });
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     const base = s.changes;
     const { onProgress } = s.installs[0];
     for (let k = 0; k < 5; k++) { s.t = k * 300; onProgress({ id: 'qwen', phase: 'download', received: k * 10, total: 800 }); }
@@ -653,14 +690,14 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: a cancelled download or one finishing after a switch to English records the error without a toast', async () => {
     let r = langRig();
-    r.ctl.set('th-en');
+    r.ctl.set('th-en', { confirmed: true });
     r.s.installs[0].resolve({ ok: false, error: 'cancelled' });
     await tick();
     assert.equal(r.s.toasts.length, 1, 'only the downloading toast');
     assert.equal(r.ctl.state().error, 'cancelled');
     r = langRig();
     r.s.autoCancel = false;
-    r.ctl.set('th-en'); r.ctl.set('en');
+    r.ctl.set('th-en', { confirmed: true }); r.ctl.set('en');
     r.s.installs[0].resolve({ ok: false, error: 'network down' });
     await tick();
     assert.equal(r.s.toasts.length, 1);
@@ -668,7 +705,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: English to Thai-only downloads like both-languages mode and starts Qwen when done', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th');
+    ctl.set('th', { confirmed: true });
     assert.deepEqual(s.saved, ['th']);
     assert.deepEqual(s.installs[0].opts, { extras: ['qwen'] });
     s.qwen = true; s.installs[0].resolve({ ok: true });
@@ -678,9 +715,9 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: Thai-only <-> both never stops or restarts Qwen, and never downloads twice', async () => {
     const { s, ctl } = langRig({ qwen: true });
-    ctl.set('th');
+    ctl.set('th', { confirmed: true });
     assert.deepEqual(s.calls, ['start']);
-    ctl.set('th-en'); ctl.set('th'); ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true }); ctl.set('th', { confirmed: true }); ctl.set('th-en', { confirmed: true });
     assert.deepEqual(s.calls, ['start'], 'no stop, no second start');
     assert.deepEqual(s.saved, ['th', 'th-en', 'th', 'th-en']);
     assert.equal(s.installs.length, 0);
@@ -689,7 +726,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: swapping Thai-only <-> both mid-download keeps the one download; English aborts it', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th'); ctl.set('th-en');
+    ctl.set('th', { confirmed: true }); ctl.set('th-en', { confirmed: true });
     assert.equal(s.installs.length, 1);
     assert.equal(s.installs[0].signal.aborted, false);
     ctl.set('en');
@@ -697,7 +734,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: a failed Thai-only download toasts and records the error', async () => {
     const { s, ctl } = langRig();
-    ctl.set('th');
+    ctl.set('th', { confirmed: true });
     s.installs[0].resolve({ ok: false, error: 'network down' });
     await tick();
     assert.equal(ctl.state().error, 'network down');
@@ -752,7 +789,7 @@ test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joi
   });
   await mgrTest('language: progress is summed across steps, capped at the total, and broadcast at most 4 times a second', async () => {
     const { s, ctl } = langRig({ total: 1000 });
-    ctl.set('th-en');
+    ctl.set('th-en', { confirmed: true });
     const before = s.events.length;
     const { onProgress } = s.installs[0];
     onProgress({ id: 'qwen', phase: 'download', received: 100, total: 800 });
