@@ -398,6 +398,7 @@ function createSession({
 }
 
 module.exports = {
+  REMOVED_HEADING,
   parseTimestamped, shiftLines, mergeLines, formatClock, formatTranscript,
   meetingFileName, meetingTitle, wavBuffer, createSession, dropEchoes, groupSentences, dropRepeats,
 };
