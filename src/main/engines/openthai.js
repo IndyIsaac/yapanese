@@ -32,14 +32,33 @@ function serverArgs({ model, port, vadModel = null, threads = Math.max(2, Math.m
  *  timed segments [{ startMs, endMs, text }] the meeting code groups into lines.
  *  The server runs with -nt (see serverArgs), which leaves segments untimed;
  *  then `words` is empty and callers use the plain text, as with Qwen. */
+// OpenThai was trained on normalised transcripts, so its English comes out the
+// way they were written: "i", "don t", "it s", and Thai run straight into the
+// English word before or after it ("inทองหล่อ"). Put back what a reader expects.
+const THAI = '฀-๿';
+const LATIN = 'A-Za-z0-9';
+const CONTRACTIONS = [
+  [/\b(don|can|won|isn|aren|wasn|weren|didn|doesn|couldn|shouldn|wouldn|haven|hasn|hadn|ain|mustn|needn) t\b/gi, (m) => m.replace(/ t$/i, "'t")],
+  [/\b(I|you|we|they|it|he|she|that|there|what|who|where|here|let) (s|m|re|ll|ve|d)\b/gi, (m, w, end) => (
+    (end.toLowerCase() === 'm' && w.toLowerCase() !== 'i') ? m : `${w}'${end}`)],
+];
+function tidyOpenThaiText(text) {
+  let t = String(text || '');
+  t = t.replace(new RegExp(`([${LATIN}])([${THAI}])`, 'g'), '$1 $2')
+    .replace(new RegExp(`([${THAI}])([${LATIN}])`, 'g'), '$1 $2');
+  t = t.replace(/\bi\b(?=(?: |'|$))/g, 'I');
+  for (const [re, fix] of CONTRACTIONS) t = t.replace(re, fix);
+  return t.replace(/ {2,}/g, ' ').trim();
+}
+
 function parseOpenThaiOutput(json) {
   const j = json || {};
   const segs = (Array.isArray(j.segments) ? j.segments : [])
-    .map((s) => ({ startMs: Math.round(Number(s.start) * 1000), endMs: Math.round(Number(s.end) * 1000), text: String(s.text || '').trim() }))
+    .map((s) => ({ startMs: Math.round(Number(s.start) * 1000), endMs: Math.round(Number(s.end) * 1000), text: tidyOpenThaiText(String(s.text || '').trim()) }))
     .filter((w) => w.text);
   const timed = segs.length > 0 && segs.every((w) => Number.isFinite(w.startMs) && Number.isFinite(w.endMs)) && segs.some((w) => w.endMs > w.startMs);
   const words = timed ? segs : [];
-  return { text: String(j.text == null ? segs.map((w) => w.text).join(' ') : j.text).trim(), words };
+  return { text: j.text == null ? segs.map((w) => w.text).join(' ') : tidyOpenThaiText(j.text), words };
 }
 
 /** multipart/form-data POST of a wav plus fields -> { status, text }. */

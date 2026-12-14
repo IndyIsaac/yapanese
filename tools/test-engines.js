@@ -274,6 +274,19 @@ test('parseOpenThaiOutput: text trimmed, segments become timed lines', () => {
   assert.deepEqual(untimed, { text: 'a b', words: [] });
   assert.deepEqual(parseOpenThaiOutput({ text: 'x', segments: [{ start: null, end: null, text: 'x' }] }).words, []);
 });
+test('parseOpenThaiOutput tidies OpenThai\'s English: spaces at Thai/English joins, contractions, "I"', () => {
+  // The shape of a real E+T dictation as OpenThai wrote it: Thai glued to English, "don t".
+  const raw = 'so แบบ I was inสยาม and I was drinkingชาเย็นอะ but like I felt really แบบเกรงใจอะ you knowอ่า I don t really know how to explain it you don t want to be a burdenอ่า';
+  assert.equal(parseOpenThaiOutput({ text: raw }).text,
+    'so แบบ I was in สยาม and I was drinking ชาเย็นอะ but like I felt really แบบเกรงใจอะ you know อ่า I don\'t really know how to explain it you don\'t want to be a burden อ่า');
+  // From the benchmark outputs: lower-case "i", split contractions, Thai glued to a name.
+  assert.equal(parseOpenThaiOutput({ text: 'one day when i rode over It s no better i m sure we re fine millerได้กล่าว' }).text,
+    'one day when I rode over It\'s no better I\'m sure we\'re fine miller ได้กล่าว');
+  // Left alone: Thai on its own, a real "s" or "t" that is not a contraction, numbers.
+  assert.equal(parseOpenThaiOutput({ text: 'ปี 2026 วิตามิน c and plan b or the letter t' }).text, 'ปี 2026 วิตามิน c and plan b or the letter t');
+  // Timed segments get the same tidying.
+  assert.equal(parseOpenThaiOutput({ text: 'x', segments: [{ start: 0, end: 1, text: 'i don t knowนะ' }] }).words[0].text, 'I don\'t know นะ');
+});
 (async () => {
   // --- engine manager: lazy engines, per-call choice, Whisper fallback ---
   const { createEngineManager } = require('../src/main/engines/manager');
