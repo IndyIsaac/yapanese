@@ -248,6 +248,9 @@ function createHud() {
     movable: false,
     focusable: false,
     skipTaskbar: true,
+    // A toolbar window never gets a taskbar tab, however often it is shown
+    // (skipTaskbar alone is undone by Windows on the next show).
+    type: 'toolbar',
     alwaysOnTop: true,
     show: false,
     hasShadow: false,
@@ -589,6 +592,9 @@ function createPalette() {
     minimizable: false,
     maximizable: false,
     skipTaskbar: true,
+    // A toolbar window never gets a taskbar tab, however often it is shown
+    // (skipTaskbar alone is undone by Windows on the next show).
+    type: 'toolbar',
     alwaysOnTop: true,
     // Windows 11 draws blurred glass behind the page; elsewhere the page's own
     // dark ground shows instead.
@@ -766,6 +772,9 @@ function showMeetingPanel() {
     resizable: true,
     alwaysOnTop: true,
     skipTaskbar: true,
+    // A toolbar window never gets a taskbar tab, however often it is shown
+    // (skipTaskbar alone is undone by Windows on the next show).
+    type: 'toolbar',
     show: false,
     backgroundColor: '#0b0b0c',
     title: 'Meeting · Yapanese',
