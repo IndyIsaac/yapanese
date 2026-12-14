@@ -27,6 +27,7 @@ const hotkeysModule = require('./hotkeys');
 const recorderModule = require('./recorder');
 const whisper = require('./whisper');
 const meetingModule = require('./meeting');
+const meetingsData = require('./meetings-data');
 const speakers = require('./speakers');
 
 let mainWindow = null;
@@ -141,6 +142,14 @@ function createMainWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Errors only: the page shows what people said, and the log must not.
+  mainWindow.webContents.on('console-message', (details, level, message, line, source) => {
+    const lvl = details?.level ?? level;
+    if (lvl !== 'error' && lvl !== 3) return;
+    const src = details?.sourceId ?? source;
+    log('window console error:', details?.message ?? message, `(${String(src).split(/[\\/]/).pop()}:${details?.lineNumber ?? line})`);
+  });
+  mainWindow.webContents.on('render-process-gone', (_e, d) => log('window: RENDERER GONE', d));
 
   // Closing the window parks the app in the tray rather than quitting it.
   mainWindow.on('close', (e) => {
@@ -667,6 +676,34 @@ async function paletteCorpus() {
 }
 
 ipcMain.handle('palette:corpus', () => paletteCorpus());
+
+// ---------- Meetings view ----------
+// Main reads the files; the renderer only names a day, a meeting file and one
+// of that meeting's own listed segments (meetings-data.segmentPath guards it).
+const keptRecordingsDir = () => path.join(app.getPath('documents'), 'Yapanese Recordings');
+ipcMain.handle('meetings:days', () => meetingsData.listDays({ meetingsDir: meetingsDir(), history: store.history() }));
+ipcMain.handle('meetings:day', async (_e, date) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
+  const t = Date.now();
+  try {
+    const day = await meetingsData.loadDay({ date, meetingsDir: meetingsDir(), recordingsDir: keptRecordingsDir(), history: store.history() });
+    log(`meetings: ${date} — ${day.meetings.length} meeting(s), ${day.meetings.filter((m) => m.audio).length} with audio, ${day.dictations.length} dictation(s), ${Date.now() - t} ms`);
+    return day;
+  } catch (err) {
+    log('meetings: could not load', date, '—', err.message);
+    return null;
+  }
+});
+ipcMain.handle('meetings:segments', (_e, file) => meetingsData.segments(meetingsDir(), file));
+ipcMain.handle('meetings:open', (_e, file) => {
+  const p = meetingsData.meetingPath(meetingsDir(), file);
+  return p ? shell.openPath(p) : null;
+});
+ipcMain.handle('meetings:segment', async (_e, file, segFile) => {
+  const p = meetingsData.segmentPath(meetingsDir(), file, segFile);
+  if (!p) return null;
+  try { return new Uint8Array(await fs.promises.readFile(p)); } catch { return null; }
+});
 ipcMain.handle('palette:copy', (_e, text) => { copyToClipboard(text); hidePalette(); return true; });
 ipcMain.handle('palette:action', (_e, id) => {
   hidePalette();
@@ -985,6 +1022,7 @@ async function finishMeeting() {
       delivered: 'saved',
       kind: 'meeting',
       filePath: result.filePath,
+      languageMode: languageMode(),
     });
     mainWindow?.webContents.send('history:changed');
     // The final pass may have corrected who said what.
@@ -1109,7 +1147,7 @@ ipcMain.on('capture:result', async (_e, { sampleRate, sampleCount, peak, rms }) 
   // The transcript is safely in history now, so the audio has done its job,
   // unless the user keeps recordings for checking a bad transcript later.
   if (settings.keepAudio) {
-    const kept = recorderModule.keepCopy(file.path, path.join(app.getPath('documents'), 'Yapanese Recordings'), new Date(recordingStartedAt));
+    const kept = recorderModule.keepCopy(file.path, keptRecordingsDir(), new Date(recordingStartedAt));
     log(kept ? `recording kept: ${kept}` : 'recording could not be kept');
   }
   recorderModule.discard(file.path);

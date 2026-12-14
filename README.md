@@ -56,6 +56,7 @@ lot of people in Thailand actually talk at work.
 | **Ignores the room** | Voice activity detection discards background noise, so a desk or webcam mic doesn't produce invented sentences. |
 | **Uses your GPU** | Runs on CUDA when a compatible whisper.cpp build is present, otherwise CPU. |
 | **Meeting mode** | Transcribes any call (Meet, Zoom, Teams…) on your machine, with no bot in the call. Your mic is "Me", the call is told apart by voice into Speaker 1, 2… which you can rename. Saved to `Documents\Yapanese Meetings`. |
+| **Meetings view** | Your day as a timeline, one lane per voice, with the selected meeting's transcript under it and who talked how much. With **Keep recordings** on, the lanes show the real waveforms and Space plays the call back from any line. |
 | **English, Thai, or both** | `EN`, `TH`, or both on for Thai and English mixed in one sentence. Switch from the island, the meeting panel, the tray or Settings. |
 | **Word fixes** | Your own "heard = write" list for names and brands a model keeps spelling the way they sound. |
 
@@ -63,9 +64,11 @@ lot of people in Thailand actually talk at work.
 
 <div align="center">
 <img src="assets/screenshot-today.png" width="49%" alt="The Today page in the light theme, with Thai words shown in red">
+<img src="assets/screenshot-meetings.png" width="49%" alt="The Meetings view: a day's timeline with one lane per voice, waveforms on the meeting with kept audio, and its transcript below">
+<br>
 <img src="assets/screenshot-all-dark.png" width="49%" alt="The All page in the dark theme, every dictation grouped by day and searchable">
 <br>
-<sub>Today and All, light and dark. Thai is set in red. Sample text.</sub>
+<sub>Today, Meetings and All, light and dark. Thai is set in red. Sample text.</sub>
 </div>
 
 <a id="thai"></a>
@@ -78,7 +81,7 @@ Gmail หรือช่องแชทไหนก็ได้
 
 - **ฟรี โอเพนซอร์ส** ไม่ต้องสมัคร ไม่ต้องล็อกอิน ไม่มีค่ารายเดือน
 - **ถอดเสียงบนเครื่องคุณเอง** เสียงและข้อความไม่ถูกส่งออกไปไหน ใช้เน็ตแค่ตอนโหลดโมเดลครั้งแรกกับตอนเช็กอัปเดต
-- **ถอดเสียงการประชุม** Zoom, Google Meet, Teams ได้ โดยไม่ต้องมีบอทเข้าห้อง แยกคนพูดเป็น Speaker 1, 2… แล้วตั้งชื่อเองได้
+- **ถอดเสียงการประชุม** Zoom, Google Meet, Teams ได้ โดยไม่ต้องมีบอทเข้าห้อง แยกคนพูดเป็น Speaker 1, 2… แล้วตั้งชื่อเองได้ ย้อนดูได้ในหน้า Meetings เป็นไทม์ไลน์ทั้งวัน แยกตามคนพูด
 - **ค้นทุกอย่างที่เคยพูด** กด Ctrl + Alt + Space ได้จากทุกที่ พิมพ์คำที่จำได้ แล้วกด Enter เพื่อคัดลอก
 - **สอนคำที่มันถอดผิดบ่อยๆ ได้** เช่น ชื่อคน ชื่อร้าน ชื่อแบรนด์ ใส่ไว้ใน Settings › Language
 

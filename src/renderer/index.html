@@ -16,6 +16,7 @@
   <nav class="nav" aria-label="Views">
     <button data-view="today" aria-current="true">Today</button>
     <button data-view="all">All</button>
+    <button data-view="meetings">Meetings</button>
     <button data-view="settings">Settings</button>
     <button data-view="setup" id="setup-tab">Setup<span class="nav-dot" id="setup-dot" hidden></span></button>
   </nav>
@@ -90,6 +91,45 @@
         <span class="count" id="entry-count"></span>
       </div>
       <div class="rows" id="entries"></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------ meetings -->
+  <section class="view" id="view-meetings">
+    <div class="meetings">
+      <div class="mt-head">
+        <h1 class="mt-h">Meetings</h1>
+        <div class="day-pick">
+          <button type="button" id="mt-prev" aria-label="Earlier day">‹</button>
+          <span id="mt-date"></span>
+          <button type="button" id="mt-next" aria-label="Later day">›</button>
+        </div>
+      </div>
+      <div class="mt-timeline" id="mt-timeline">
+        <div class="mt-ticks" id="mt-ticks"></div>
+        <div class="mt-lanes" id="mt-lanes"></div>
+        <div class="mt-now" id="mt-now" hidden></div>
+      </div>
+      <div class="mt-body">
+        <div class="mt-page">
+          <p class="mt-empty" id="mt-empty" hidden>No meetings this day.</p>
+          <div id="mt-meeting" hidden>
+            <h2 class="mt-title" id="mt-title"></h2>
+            <p class="sub" id="mt-meta"></p>
+            <div class="mt-lines" id="mt-lines"></div>
+          </div>
+        </div>
+        <aside class="mt-side" id="mt-side" hidden>
+          <button class="btn btn-primary" id="mt-play" hidden>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>
+            <span id="mt-play-label">Play</span>
+          </button>
+          <div class="side-block"><div class="mt-label">Who talked</div><div id="mt-share"></div></div>
+          <div class="side-block" id="mt-mode-block"><div class="mt-label">Mode</div><span id="mt-mode"></span></div>
+          <div class="side-block" id="mt-audio"></div>
+          <div class="side-block"><button class="btn btn-ghost" id="mt-open">Open transcript</button></div>
+        </aside>
+      </div>
     </div>
   </section>
 
@@ -407,5 +447,8 @@
 
 <script src="./page-logic.js"></script>
 <script src="./app.js"></script>
+<script src="./meetings-logic.js"></script>
+<script src="./wav.js"></script>
+<script src="./meetings.js"></script>
 </body>
 </html>

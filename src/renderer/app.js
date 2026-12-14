@@ -979,6 +979,9 @@ function showView(name) {
   // Re-read on the way in: a component may have been installed by hand, or
   // by the install that ran the last time this view was open.
   if (name === 'setup' && !installing) refreshSetup();
+  if (name === 'meetings') window.Meetings.show();
+  // Only the Meetings tab can stop its audio, so leaving it stops it.
+  else window.Meetings.stop();
 }
 
 // ------------------------------------------------------------------- boot
@@ -987,7 +990,12 @@ api.on('state', applyState);
 api.on('readiness', applyReadiness);
 api.on('navigate', showView);
 api.on('toast', ({ kind, message }) => toast(kind, message));
-api.on('history:changed', async () => { entries = await api.getHistory(); renderHistory(); });
+api.on('history:changed', async () => {
+  entries = await api.getHistory(); renderHistory();
+  // A meeting that just ended belongs on the Meetings timeline too; but a
+  // reload stops playback, so not while something is playing.
+  if (currentView === 'meetings' && !document.getElementById('view-meetings').dataset.playing) window.Meetings.show();
+});
 
 /**
  * A recording recovered from an interrupted session. The notice leads

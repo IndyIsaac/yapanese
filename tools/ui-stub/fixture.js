@@ -65,4 +65,85 @@ const diagnostics = {
   whisperCli: 'installed', ffmpeg: 'not needed', hotkeyRegistered: true, yap: 'ok',
 };
 
-module.exports = { entries, settings, setupState, language, diagnostics };
+// The Meetings view's sample days: today has two meetings (one with kept
+// audio, one whose history entry is gone) and some dictations; yesterday has
+// dictations only. Same shape main sends (src/main/meetings-data.js).
+const { clips } = require('../../src/renderer/meetings-logic.js');
+const ms = (iso) => new Date(iso).getTime();
+const dateOf = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Lines every `step` seconds from 0:00:04, so a meeting spreads across the day. */
+function spaced(said, step) {
+  return said.map(([speaker, text], i) => {
+    const t = 4 + i * step;
+    return { clock: `0:${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`, speaker, text };
+  });
+}
+
+/** Loudness only where each side speaks, a little ripple so it reads as speech. */
+function envelopes(meeting, durationMs) {
+  const rate = 10;
+  const n = Math.ceil((durationMs / 1000) * rate);
+  const sides = { Me: new Array(n).fill(0.02), Them: new Array(n).fill(0.02) };
+  for (const c of clips(meeting)) {
+    const lane = sides[c.speaker === 'Me' ? 'Me' : 'Them'];
+    const from = Math.floor(((c.startMs - meeting.startedAt) / 1000) * rate);
+    const to = Math.ceil(((c.endMs - meeting.startedAt) / 1000) * rate);
+    for (let i = from; i < Math.min(n, to); i++) lane[i] = Math.round((0.35 + 0.5 * Math.abs(Math.sin(i * 0.7) * Math.cos(i * 0.23))) * 100) / 100;
+  }
+  return { rate, startMs: 0, sides };
+}
+
+const today = dateOf(at(12, 0));
+const yesterday = dateOf(at(12, 0, 1));
+
+// Named the way the app names them: the file by date and time, the title too.
+const sync = {
+  file: `${today} 1000 Meeting.txt`, title: `Meeting ${today} 10:00`, startedAt: ms(at(10, 0)), durationMs: 18 * 60000, mode: 'th-en',
+  lines: spaced([
+    ['Me', 'Morning, can everyone hear me okay?'],
+    ['Speaker 2', 'Yes, loud and clear. ได้ยินชัดเลย'],
+    ['Speaker 3', 'Same here. Shall we start with the release?'],
+    ['Me', 'Sure. The island and the palette went out on Friday.'],
+    ['Speaker 2', 'Any reports from people on Windows 10?'],
+    ['Me', 'One, about the taskbar thumbnail, and that is fixed now.'],
+    ['Speaker 3', 'Good. What is next after that?'],
+    ['Me', 'The Meetings view, so you can see who said what across the day.'],
+    ['Speaker 2', 'ดีมากเลย will it play the audio back too?'],
+    ['Me', 'Only if you turned on Keep recordings, otherwise just the text.'],
+    ['Speaker 3', 'Makes sense. Let us review it on Thursday.'],
+    ['Me', 'Thursday works. I will send the notes ก่อนเที่ยงนะ'],
+  ], 85),
+};
+sync.audio = envelopes(sync, sync.durationMs);
+
+const supplier = {
+  file: `${today} 1430 Meeting.txt`, title: `Meeting ${today} 14:30`, startedAt: ms(at(14, 30)), durationMs: null, mode: null, audio: null,
+  lines: spaced([
+    ['Speaker 2', 'Hi, thanks for making the time today.'],
+    ['Me', 'No problem. Did the samples arrive?'],
+    ['Speaker 4', 'They did, two boxes, one was a bit damaged.'],
+    ['Me', 'Sorry about that. ส่งรูปมาให้ดูหน่อยได้ไหม'],
+    ['Speaker 4', 'Sure, I will send photos this afternoon.'],
+    ['Speaker 2', 'And the invoice, can we move it to next month?'],
+    ['Me', 'That should be fine, I will confirm by Friday.'],
+  ], 150),
+};
+
+const meetingDays = {
+  [today]: {
+    date: today,
+    meetings: [sync, supplier],
+    dictations: [
+      { id: 'd1', startedAt: ms(at(9, 20)), durationMs: 4000, peaks: [0.1, 0.5, 0.7, 0.6, 0.8, 0.4, 0.6, 0.7, 0.3, 0.1] },
+      { id: 'd2', startedAt: ms(at(11, 12)), durationMs: 151000, peaks: null },
+      { id: 'd3', startedAt: ms(at(16, 30)), durationMs: 8800, peaks: null },
+    ],
+  },
+  [yesterday]: {
+    date: yesterday, meetings: [],
+    dictations: [{ id: 'd4', startedAt: ms(at(11, 2, 1)), durationMs: 4100, peaks: null }],
+  },
+};
+
+module.exports = { entries, settings, setupState, language, diagnostics, meetingDays };

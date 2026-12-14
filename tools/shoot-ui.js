@@ -19,9 +19,12 @@ const fixture = require(path.resolve(arg('--fixture', path.join(__dirname, 'ui-s
 
 const THEMES = ['light', 'dark'];
 const SIZES = [[940, 660], [720, 480]];
-const VIEWS = ['today', 'all', 'settings', 'setup'];
+const VIEWS = ['today', 'all', 'meetings', 'settings', 'setup'];
 /** Extra states: a name and the script that puts the window in it. */
 const STATES = [
+  // The meeting with kept audio selected, its waveforms and play button showing.
+  ['meetings-kept', "(showView('meetings'), Meetings.show()).then(() => { const m = Meetings.state.day.meetings.find((x) => x.audio); if (m) Meetings.select(m.file); return !!m; })"],
+  // Last: the sheet stays open and makes the page beneath it inert.
   ['confirm', "typeof showThaiConfirm === 'function' ? (showThaiConfirm({ mode: 'th-en', bytes: 2.5e9 }), true) : false"],
 ];
 
