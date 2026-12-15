@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * The Meetings view: one day as a timeline with a lane per voice, the
- * selected meeting's transcript under it, and a side panel. Data comes from
- * main (src/main/meetings-data.js); the arithmetic is in meetings-logic.js.
+ * The Meetings view: the day as a thin strip, the open meeting as zoomable
+ * tracks with a lane per voice, then its transcript and a side panel. Data
+ * comes from main (src/main/meetings-data.js); the arithmetic is in
+ * meetings-logic.js.
  */
 (function () {
   const api = window.yapanese;
@@ -12,8 +13,8 @@
 
   const NO_AUDIO = 'Turn on Keep recordings in Settings to see and play the audio.';
   const MODE = { en: 'EN', th: 'TH', 'th-en': 'E+T' };
-  const LABEL_W = 96;
-  const CLIP_H = 18;
+  const MANY_VOICES = 6;
+  const ZOOM_STEP = 1.5;
   const BAR_STEP = 3;          // a 2 px bar and a 1 px gap
   const MIN_TICK_GAP = 52;     // px between hour labels
   const LOOKAHEAD_S = 20;      // fetch and schedule audio this far ahead
@@ -26,6 +27,8 @@
   const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
   const state = { days: [], date: null, day: null, file: null, line: 0 };
+  // The tracks as last laid out. `drawn` is the span of px that has clips in it.
+  const view = { m: null, clips: [], colour: null, ms: 0, w: 0, pps: 0, drawn: [0, 0], head: 0 };
   let loading = 0;
   let playing = null;          // { ctx, t0, fromMs, file, queue, timer }
 
@@ -52,7 +55,8 @@
     if (token !== loading) return;
     state.date = date;
     state.day = day;
-    if (!day.meetings.some((m) => m.file === state.file)) {
+    const kept = day.meetings.some((m) => m.file === state.file);
+    if (!kept) {
       // The latest meeting first: right after one ends, that is the one you want.
       const latest = day.meetings.reduce((a, m) => (!a || m.startedAt > a.startedAt ? m : a), null);
       state.file = latest ? latest.file : null;
@@ -62,6 +66,7 @@
     const m = selected();
     state.line = m ? Math.max(0, Math.min(state.line, m.lines.length - 1)) : 0;
     render();
+    if (!kept) $('mt-body').scrollTop = 0;
   }
 
   function step(dir) {
@@ -72,7 +77,7 @@
 
   function render() {
     renderHead();
-    renderTimeline();
+    renderStrip();
     renderMeeting();
   }
 
@@ -95,87 +100,147 @@
       const b = Math.max(a + 1, Math.ceil(((fromMs + (k + 1) * span) / 1000) * rate));
       let peak = 0;
       for (let i = Math.max(0, a); i < Math.min(envelope.length, b); i++) peak = Math.max(peak, envelope[i]);
-      out += `<i style="height:${Math.max(2, Math.round(peak * CLIP_H))}px"></i>`;
+      out += `<i style="height:${Math.round(Math.min(1, peak) * 92)}%"></i>`;
     }
     return out;
   }
 
-  function clipHtml({ left, width, colour, inner, attrs, sel }) {
-    const cls = `clip${inner ? '' : ' flat'}${sel ? ' sel' : ''}`;
-    return `<div class="${cls}" ${attrs} style="left:${left.toFixed(1)}px;width:${width.toFixed(1)}px;color:${colour}">${inner}</div>`;
-  }
-
-  function renderTimeline() {
+  /** The whole day in one row: a block per meeting, a mark per dictation. */
+  function renderStrip() {
     const day = state.day;
-    const lanes = L.lanes(day);
-    const colour = colours(day);
     const r = L.range(day, Date.now());
-    const trackW = Math.max(100, $('mt-timeline').clientWidth - LABEL_W);
-    const x = (ms) => L.x(ms, r, trackW);
+    const w = Math.max(100, $('mt-timeline').clientWidth);
+    const x = (ms) => L.x(ms, r, w);
 
     // Hour ticks, thinned until the labels have room.
     const HOUR = 3600000;
     const hours = (r.toMs - r.fromMs) / HOUR;
     let every = 1;
-    while ((trackW / hours) * every < MIN_TICK_GAP) every++;
+    while ((w / hours) * every < MIN_TICK_GAP) every++;
     let ticks = '';
     for (let t = r.fromMs, n = 0; t <= r.toMs; t += HOUR, n++) {
       if (n % every === 0) ticks += `<span style="left:${x(t).toFixed(1)}px">${hhmm(t)}</span>`;
     }
     $('mt-ticks').innerHTML = ticks;
 
-    const byLane = new Map(lanes.map((l) => [l.voice, '']));
-    for (const m of day.meetings) {
-      for (const c of L.clips(m)) {
-        const side = c.speaker === 'Me' ? 'Me' : 'Them';
-        const env = m.audio && m.audio.sides && m.audio.sides[side];
-        const left = x(c.startMs);
-        const width = Math.max(2, x(c.endMs) - left);
-        const at = m.startedAt + ((m.audio && m.audio.startMs) || 0);
-        const inner = env && env.length ? bars(env, m.audio.rate, c.startMs - at, c.endMs - at, width) : '';
-        byLane.set(c.speaker, byLane.get(c.speaker) + clipHtml({
-          left, width, colour: colour.get(c.speaker), inner,
-          attrs: `data-file="${esc(m.file)}" data-line="${c.lineIndex}"`,
-          sel: m.file === state.file && c.lineIndex === state.line,
-        }));
-      }
-    }
-    for (const d of day.dictations) {
-      const left = x(d.startedAt);
-      const width = Math.max(2, x(d.startedAt + (d.durationMs || 0)) - left);
-      const inner = d.peaks && d.peaks.length ? bars(d.peaks, 10, 0, d.durationMs || d.peaks.length * 100, width) : '';
-      byLane.set('Me', byLane.get('Me') + clipHtml({ left, width, colour: colour.get('Me'), inner, attrs: `data-dict="${esc(d.id)}"` }));
-    }
-
-    const bands = day.meetings.map((m) => {
-      const left = x(m.startedAt);
-      const width = Math.max(4, x(L.meetingEnd(m)) - left);
-      return `<div class="band${m.file === state.file ? ' on' : ''}" data-file="${esc(m.file)}" title="${esc(heading(m))}" style="left:${left.toFixed(1)}px;width:${width.toFixed(1)}px"></div>`;
-    }).join('');
-
-    $('mt-lanes').innerHTML = `<div class="mt-bands">${bands}</div>` + lanes.map((l) => `
-      <div class="lane" data-voice="${esc(l.voice)}">
-        <span class="lane-label"><span class="lane-dot" style="color:${l.color}"></span><span class="lane-name">${esc(l.voice)}</span></span>
-        <div class="lane-track">${byLane.get(l.voice)}</div>
-      </div>`).join('');
+    $('mt-strip').innerHTML = day.dictations.map((d) => `<i class="mark" style="left:${x(d.startedAt).toFixed(1)}px"></i>`).join('')
+      + day.meetings.map((m) => {
+        const left = x(m.startedAt);
+        const width = Math.max(6, x(L.meetingEnd(m)) - left);
+        const name = esc(`${heading(m)}, ${hhmm(m.startedAt)}–${hhmm(L.meetingEnd(m))}`);
+        const on = m.file === state.file;
+        return `<button type="button" class="band${on ? ' on' : ''}" data-file="${esc(m.file)}" title="${name}" aria-label="${name}" aria-pressed="${on}" style="left:${left.toFixed(1)}px;width:${width.toFixed(1)}px"></button>`;
+      }).join('');
 
     const now = Date.now();
     const nowEl = $('mt-now');
     nowEl.hidden = !(now >= r.fromMs && now <= r.toMs);
-    nowEl.style.left = `${(LABEL_W + x(now)).toFixed(1)}px`;
+    nowEl.style.left = `${x(now).toFixed(1)}px`;
+  }
+
+  // ---------------------------------------------------------- tracks
+  // Only the open meeting, and only the part in sight plus a screen each side:
+  // an hour zoomed right in is 100,000 px wide.
+
+  function renderTracks(m) {
+    const same = view.m && view.m.file === m.file;
+    const w = $('mt-scroll').clientWidth;
+    view.colour = colours(state.day);
+    // The tab was left while this loaded: no width to lay out in. Opening it again redraws.
+    if (!w) { view.m = same ? m : null; return; }
+    view.m = m;
+    view.clips = L.clips(m);
+    view.ms = L.trackMs(m);
+    view.w = w;
+    if (!same) view.head = 0;
+    const spoke = new Set(m.lines.map((l) => l.speaker));
+    view.voices = L.lanes({ meetings: [m] }).map((l) => l.voice).filter((v) => spoke.has(v));
+    $('mt-scroll').parentElement.classList.toggle('many', view.voices.length >= MANY_VOICES);
+    $('mt-names').innerHTML = view.voices.map((v) => `<div class="lane-label" data-voice="${esc(v)}" title="${esc(v)}"><span class="lane-dot" style="color:${view.colour.get(v)}"></span><span class="lane-name">${esc(v)}</span></div>`).join('');
+    $('mt-lanes').innerHTML = view.voices.map((v) => `<div class="lane" data-voice="${esc(v)}"></div>`).join('');
+    zoomTo(same ? view.pps : L.openingZoom(view.ms, view.w), 0);
+    if (!same) $('mt-scroll').scrollLeft = 0;
+    toLine(!same);
+  }
+
+  /** Zoom to `pps`, keeping what sits `at` px into view where it is. */
+  function zoomTo(pps, at) {
+    if (!view.m) return;
+    const sc = $('mt-scroll');
+    const from = view.pps || pps;
+    const headAt = view.head * from - sc.scrollLeft;
+    if (at == null) at = headAt >= 0 && headAt <= view.w ? headAt : view.w / 2;
+    const left = L.zoomScroll(sc.scrollLeft, at, from, view.pps = L.clampZoom(pps, view.ms, view.w));
+    const { min, max } = L.zoomLimits(view.ms, view.w);
+    const fit = view.pps <= min;
+    $('mt-canvas').style.width = fit ? '100%' : `${Math.round((view.ms / 1000) * view.pps)}px`;
+    sc.scrollLeft = left;
+    $('mt-zoom-out').disabled = fit;
+    $('mt-zoom-fit').disabled = fit;
+    $('mt-zoom-in').disabled = view.pps >= max;
+    paint();
+    placeHead(view.head);
+  }
+
+  function paint() {
+    const { m, pps, w } = view;
+    const left = $('mt-scroll').scrollLeft;
+    const a = Math.max(0, left - w);
+    const b = left + 2 * w;
+    view.drawn = [a, b];
+
+    const step = L.rulerStep(pps);
+    let ruler = '';
+    for (let s = Math.floor(a / pps / step) * step; s * pps <= b && s * 1000 < view.ms; s += step) ruler += `<span style="left:${(s * pps).toFixed(1)}px">${L.elapsed(s)}</span>`;
+    $('mt-ruler').innerHTML = ruler;
+
+    const audioAt = m.startedAt + ((m.audio && m.audio.startMs) || 0);
+    const rows = new Map(view.voices.map((v) => [v, '']));
+    for (const c of L.inSpan(view.clips, m.startedAt + (a / pps) * 1000, m.startedAt + (b / pps) * 1000)) {
+      const env = m.audio && m.audio.sides && m.audio.sides[c.speaker === 'Me' ? 'Me' : 'Them'];
+      const width = Math.max(2, ((c.endMs - c.startMs) / 1000) * pps);
+      const inner = env && env.length ? bars(env, m.audio.rate, c.startMs - audioAt, c.endMs - audioAt, width) : '';
+      rows.set(c.speaker, rows.get(c.speaker) + `<div class="clip${inner ? '' : ' flat'}${c.lineIndex === state.line ? ' sel' : ''}" data-line="${c.lineIndex}" title="${esc(c.text)}" style="left:${(((c.startMs - m.startedAt) / 1000) * pps).toFixed(1)}px;width:${width.toFixed(1)}px;color:${view.colour.get(c.speaker)}">${inner}</div>`);
+    }
+    document.querySelectorAll('#mt-lanes .lane').forEach((el) => { el.innerHTML = rows.get(el.dataset.voice); });
+  }
+
+  function placeHead(sec) {
+    view.head = sec;
+    $('mt-playhead').style.transform = `translateX(${(sec * view.pps).toFixed(1)}px)`;
+  }
+
+  /** Is this moment in sight, with room to see what follows it? */
+  function inSight(sec) {
+    const at = sec * view.pps - $('mt-scroll').scrollLeft;
+    return at >= 0 && at <= view.w - 24;
+  }
+
+  function scrollToSec(sec) { $('mt-scroll').scrollLeft = sec * view.pps - view.w * 0.2; }
+
+  /** Put the playhead on the selected line, scrolling to it if asked and needed. */
+  function toLine(follow) {
+    const m = selected();
+    if (!m || m !== view.m || !m.lines.length) return;
+    const sec = L.clockMs(m.lines[state.line].clock) / 1000;
+    if (follow && !inSight(sec)) scrollToSec(sec);
+    paint();
+    placeHead(sec);
   }
 
   function renderMeeting() {
     const m = selected();
     $('mt-empty').hidden = !!m || state.day.meetings.length > 0;
     $('mt-meeting').hidden = !m;
+    $('mt-body').hidden = !m;
     $('mt-side').hidden = !m;
-    if (!m) return;
+    if (!m) { view.m = null; return; }
 
     $('mt-title').textContent = heading(m);
     const lines = m.lines.length;
     $('mt-meta').textContent = `${hhmm(m.startedAt)}–${hhmm(L.meetingEnd(m))} · ${lines} line${lines === 1 ? '' : 's'}`;
-    const colour = colours(state.day);
+    renderTracks(m);
+    const colour = view.colour;
     $('mt-lines').innerHTML = m.lines.map((l, i) => `
       <div class="mt-line${i === state.line ? ' on' : ''}" data-i="${i}">
         <span class="t">${esc(l.clock)}</span>
@@ -197,18 +262,26 @@
     stop();
     state.file = file;
     state.line = line;
-    renderTimeline();
+    renderStrip();
     renderMeeting();
+    $('mt-body').scrollTop = 0;
   }
 
-  function selectLine(i) {
+  /** `follow` scrolls the tracks to the line; playback moves them itself. */
+  function selectLine(i, follow = true) {
     const m = selected();
     if (!m || !m.lines.length) return;
     state.line = Math.max(0, Math.min(m.lines.length - 1, i));
     document.querySelectorAll('#mt-lines .mt-line').forEach((n) => n.classList.toggle('on', Number(n.dataset.i) === state.line));
-    document.querySelectorAll('#mt-lanes .clip.sel').forEach((n) => n.classList.remove('sel'));
-    document.querySelector(`#mt-lanes .clip[data-file="${CSS.escape(m.file)}"][data-line="${state.line}"]`)?.classList.add('sel');
+    toLine(follow);
     document.querySelector('#mt-lines .mt-line.on')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Select a line; if the audio is running, carry on from there. */
+  function goTo(i) {
+    const was = !!playing;
+    selectLine(i);
+    if (was) play();
   }
 
   // ---------------------------------------------------------- playback
@@ -239,6 +312,7 @@
     const run = { ctx: new AudioContext(), fromMs, file: m.file, queue: [], timer: 0, endMs: fromMs, pumping: false };
     playing = run;
     setPlaying(true);
+    toLine(true);
     const segs = await api.getMeetingSegments(m.file).catch(() => []);
     if (playing !== run) return;
     run.queue = (segs || []).filter((s) => s.offsetMs > fromMs - SEGMENT_MAX_MS).sort((a, b) => a.offsetMs - b.offsetMs);
@@ -283,18 +357,16 @@
     pump(run);
     const m = selected();
     if (!m || m.file !== run.file) return;
+    const seen = inSight(view.head);   // before a new line moves the playhead
     let i = state.line;
     while (i + 1 < m.lines.length && L.clockMs(m.lines[i + 1].clock) <= at) i++;
-    if (i !== state.line) selectLine(i);
+    if (i !== state.line) selectLine(i, false);
+    // Follow the playhead, unless the tracks were scrolled away from it.
+    if (seen && !inSight(at / 1000)) scrollToSec(at / 1000);
+    placeHead(Math.min(at, view.ms) / 1000);
   }
 
-  function moveLine(by) {
-    const m = selected();
-    if (!m) return;
-    const was = !!playing;
-    selectLine(state.line + by);
-    if (was) play();
-  }
+  function moveLine(by) { if (selected()) goTo(state.line + by); }
 
   document.addEventListener('keydown', (e) => {
     if (!$('view-meetings').classList.contains('on') || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -317,22 +389,52 @@
 
   $('mt-prev').addEventListener('click', () => step(1));
   $('mt-next').addEventListener('click', () => step(-1));
-  $('mt-lanes').addEventListener('click', (e) => {
+  $('mt-strip').addEventListener('click', (e) => {
     const band = e.target.closest('.band');
     if (band) select(band.dataset.file);
   });
   $('mt-lines').addEventListener('click', (e) => {
     const row = e.target.closest('.mt-line');
-    if (row) selectLine(Number(row.dataset.i));
+    if (row) goTo(Number(row.dataset.i));
   });
   $('mt-open').addEventListener('click', () => { const m = selected(); if (m) api.openMeeting(m.file); });
 
-  // The timeline is measured in pixels, so a resized window redraws it.
+  // Anywhere in the tracks picks a moment: the line running then, or the last before it.
+  $('mt-canvas').addEventListener('click', (e) => {
+    if (!view.m) return;
+    const clip = e.target.closest('.clip');
+    const ms = ((e.clientX - $('mt-canvas').getBoundingClientRect().left) / view.pps) * 1000;
+    goTo(clip ? Number(clip.dataset.line) : L.lineAt(view.m, ms));
+  });
+  $('mt-scroll').addEventListener('scroll', () => {
+    if (!view.m) return;
+    const left = $('mt-scroll').scrollLeft;
+    if ((left < view.drawn[0] + view.w / 3 && view.drawn[0] > 0) || left + view.w > view.drawn[1] - view.w / 3) paint();
+  });
+  $('mt-scroll').addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomTo(view.pps * Math.exp(-e.deltaY * 0.002), e.clientX - $('mt-scroll').getBoundingClientRect().left);
+  }, { passive: false });
+  $('mt-zoom-out').addEventListener('click', () => zoomTo(view.pps / ZOOM_STEP));
+  $('mt-zoom-in').addEventListener('click', () => zoomTo(view.pps * ZOOM_STEP));
+  $('mt-zoom-fit').addEventListener('click', () => zoomTo(0));
+
+  // Both are measured in pixels, so a resized window redraws them. A meeting
+  // shown whole stays whole.
   let lastW = 0;
   new ResizeObserver(() => {
     const w = $('mt-timeline').clientWidth;
-    if (state.day && w && w !== lastW) { lastW = w; renderTimeline(); }
+    if (!state.day || !w || w === lastW) return;
+    lastW = w;
+    renderStrip();
+    if (!view.m) return;
+    const whole = view.pps <= L.zoomLimits(view.ms, view.w).min;
+    const seen = inSight(view.head);
+    view.w = Math.max(1, $('mt-scroll').clientWidth);
+    zoomTo(whole ? 0 : view.pps, 0);
+    if (seen && !inSight(view.head)) scrollToSec(view.head);
   }).observe($('mt-timeline'));
 
-  window.Meetings = { show, select, selectLine, play, stop, state };
+  window.Meetings = { show, select, selectLine, zoomTo, play, stop, state };
 })();

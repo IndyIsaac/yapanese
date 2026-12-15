@@ -686,7 +686,7 @@ ipcMain.handle('meetings:day', async (_e, date) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
   const t = Date.now();
   try {
-    const day = await meetingsData.loadDay({ date, meetingsDir: meetingsDir(), recordingsDir: keptRecordingsDir(), history: store.history() });
+    const day = await meetingsData.loadDay({ date, meetingsDir: meetingsDir(), history: store.history() });
     log(`meetings: ${date} — ${day.meetings.length} meeting(s), ${day.meetings.filter((m) => m.audio).length} with audio, ${day.dictations.length} dictation(s), ${Date.now() - t} ms`);
     return day;
   } catch (err) {

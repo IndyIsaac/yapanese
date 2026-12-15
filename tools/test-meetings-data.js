@@ -70,12 +70,9 @@ assert.ok(env.sides.Them.slice(0, 20).every((v) => v === 0));
 assert.ok(env.sides.Them.slice(20, 25).every((v) => v > 0.2));
 assert.ok(env.sides.Me.slice(30).every((v) => v === 0));
 
-assert.strictEqual(path.basename(D.recordingFor(history[1], recordingsDir)), '2026-12-14 160005 Dictation.wav');
-assert.strictEqual(D.recordingFor(history[2], recordingsDir), null);
-
 (async () => {
 // Async: an hour of kept audio is hundreds of MB, and main must stay free meanwhile.
-const pending = D.loadDay({ date: '2026-12-14', meetingsDir, recordingsDir, history });
+const pending = D.loadDay({ date: '2026-12-14', meetingsDir, history });
 assert.ok(pending && typeof pending.then === 'function', 'loadDay returns a promise');
 const day = await pending;
 assert.strictEqual(day.date, '2026-12-14');
@@ -93,8 +90,8 @@ assert.strictEqual(mb.durationMs, null);
 assert.strictEqual(mb.mode, null);
 assert.strictEqual(mb.audio, null);
 assert.deepStrictEqual(day.dictations.map((d) => d.id), ['d1']);
-assert.ok(day.dictations[0].peaks.length === 3);
-assert.strictEqual(day.dictations[0].startedAt, local(14, 16, 0, 5).getTime());
+// A dictation is only a mark on the day strip: when, and how long. No audio is read for it.
+assert.deepStrictEqual(day.dictations, [{ id: 'd1', startedAt: local(14, 16, 0, 5).getTime(), durationMs: 3000 }]);
 
 assert.deepStrictEqual(D.listDays({ meetingsDir, history }), ['2026-12-14', '2026-12-13']);
 
@@ -121,14 +118,14 @@ assert.strictEqual(D.meetingPath(meetingsDir, 'notes.exe'), null);
 const keptWav = path.join(audioDir, '0002-segment-Them-2000.wav');
 const keptBytes = fs.readFileSync(keptWav);
 fs.rmSync(keptWav);
-const again = (await D.loadDay({ date: '2026-12-14', meetingsDir, recordingsDir, history })).meetings[0];
+const again = (await D.loadDay({ date: '2026-12-14', meetingsDir, history })).meetings[0];
 assert.ok(again.audio.sides.Them.slice(20, 25).every((v) => v > 0.2), 'cached envelope');
 // ...until the manifest changes (a meeting still being written grows it).
 const man = path.join(audioDir, 'manifest.json');
 const json = JSON.parse(fs.readFileSync(man, 'utf8'));
 json.segments.push({ kind: 'segment', speaker: 'Me', offsetMs: 9000, file: '0009-gone.wav' });
 fs.writeFileSync(man, JSON.stringify(json));
-const changed = (await D.loadDay({ date: '2026-12-14', meetingsDir, recordingsDir, history })).meetings[0];
+const changed = (await D.loadDay({ date: '2026-12-14', meetingsDir, history })).meetings[0];
 assert.ok(changed.audio.sides.Them.slice(20, 25).every((v) => v === 0), 're-read after the manifest changed');
 fs.writeFileSync(keptWav, keptBytes);
 
@@ -136,7 +133,7 @@ fs.writeFileSync(keptWav, keptBytes);
 // never the rest of the day.
 for (const bad of [{ segments: {} }, { segments: [null, 5, 'x'] }, null, 7]) {
   fs.writeFileSync(man, JSON.stringify(bad));
-  const d = await D.loadDay({ date: '2026-12-14', meetingsDir, recordingsDir, history });
+  const d = await D.loadDay({ date: '2026-12-14', meetingsDir, history });
   assert.deepStrictEqual(d.meetings.map((m) => m.file), [A, B], JSON.stringify(bad));
   assert.strictEqual(d.meetings[0].audio, null, JSON.stringify(bad));
   assert.strictEqual(d.meetings[0].lines.length, 2);

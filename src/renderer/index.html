@@ -107,18 +107,33 @@
       </div>
       <div class="mt-timeline" id="mt-timeline">
         <div class="mt-ticks" id="mt-ticks"></div>
-        <div class="mt-lanes" id="mt-lanes"></div>
+        <div class="mt-strip" id="mt-strip"></div>
         <div class="mt-now" id="mt-now" hidden></div>
       </div>
-      <div class="mt-body">
-        <div class="mt-page">
-          <p class="mt-empty" id="mt-empty" hidden>No meetings this day.</p>
-          <div id="mt-meeting" hidden>
-            <h2 class="mt-title" id="mt-title"></h2>
-            <p class="sub" id="mt-meta"></p>
-            <div class="mt-lines" id="mt-lines"></div>
+      <p class="mt-empty" id="mt-empty" hidden>No meetings this day.</p>
+      <div class="mt-open-meeting" id="mt-meeting" hidden>
+        <div class="mt-bar">
+          <h2 class="mt-title" id="mt-title"></h2>
+          <p class="mt-meta" id="mt-meta"></p>
+          <div class="mt-zoom" role="group" aria-label="Zoom" title="Ctrl + scroll also zooms">
+            <button type="button" id="mt-zoom-out" aria-label="Zoom out">−</button>
+            <button type="button" id="mt-zoom-fit" aria-label="Fit the whole meeting">Fit</button>
+            <button type="button" id="mt-zoom-in" aria-label="Zoom in">+</button>
           </div>
         </div>
+        <div class="mt-tracks">
+          <div class="mt-names" id="mt-names"></div>
+          <div class="mt-scroll" id="mt-scroll">
+            <div class="mt-canvas" id="mt-canvas">
+              <div class="mt-ruler" id="mt-ruler"></div>
+              <div id="mt-lanes"></div>
+              <div class="mt-playhead" id="mt-playhead"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="mt-body" id="mt-body">
+        <div class="mt-page"><div class="mt-lines" id="mt-lines"></div></div>
         <aside class="mt-side" id="mt-side" hidden>
           <button class="btn btn-primary" id="mt-play" hidden>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>

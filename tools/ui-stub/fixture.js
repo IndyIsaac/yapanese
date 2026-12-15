@@ -72,7 +72,7 @@ const { clips } = require('../../src/renderer/meetings-logic.js');
 const ms = (iso) => new Date(iso).getTime();
 const dateOf = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-/** Lines every `step` seconds from 0:00:04, so a meeting spreads across the day. */
+/** Lines every `step` seconds from 0:00:04. */
 function spaced(said, step) {
   return said.map(([speaker, text], i) => {
     const t = 4 + i * step;
@@ -99,7 +99,7 @@ const yesterday = dateOf(at(12, 0, 1));
 
 // Named the way the app names them: the file by date and time, the title too.
 const sync = {
-  file: `${today} 1000 Meeting.txt`, title: `Meeting ${today} 10:00`, startedAt: ms(at(10, 0)), durationMs: 18 * 60000, mode: 'th-en',
+  file: `${today} 1000 Meeting.txt`, title: `Meeting ${today} 10:00`, startedAt: ms(at(10, 0)), durationMs: 4 * 60000 + 12000, mode: 'th-en',
   lines: spaced([
     ['Me', 'Morning, can everyone hear me okay?'],
     ['Speaker 2', 'Yes, loud and clear. ได้ยินชัดเลย'],
@@ -113,7 +113,19 @@ const sync = {
     ['Me', 'Only if you turned on Keep recordings, otherwise just the text.'],
     ['Speaker 3', 'Makes sense. Let us review it on Thursday.'],
     ['Me', 'Thursday works. I will send the notes ก่อนเที่ยงนะ'],
-  ], 85),
+    ['Speaker 2', 'Before that, can we look at the timeline for a minute?'],
+    ['Me', 'Sure, what is wrong with it?'],
+    ['Speaker 2', 'A whole day in one row is hard to read. มันเล็กไปหน่อย'],
+    ['Speaker 3', 'Could we zoom into one meeting instead?'],
+    ['Me', 'Yes. The day stays on top, and the meeting you open gets its own tracks.'],
+    ['Speaker 3', 'And clicking a clip takes you to that line?'],
+    ['Me', 'Right, and play starts from there.'],
+    ['Speaker 2', 'โอเค that sounds good to me.'],
+    ['Speaker 3', 'Same. Anything else for today?'],
+    ['Me', 'No, that is everything. Thanks both.'],
+    ['Speaker 2', 'Thanks, see you Thursday.'],
+    ['Speaker 3', 'ขอบคุณครับ bye'],
+  ], 10),
 };
 sync.audio = envelopes(sync, sync.durationMs);
 
@@ -127,7 +139,7 @@ const supplier = {
     ['Speaker 4', 'Sure, I will send photos this afternoon.'],
     ['Speaker 2', 'And the invoice, can we move it to next month?'],
     ['Me', 'That should be fine, I will confirm by Friday.'],
-  ], 150),
+  ], 9),
 };
 
 const meetingDays = {
@@ -135,14 +147,14 @@ const meetingDays = {
     date: today,
     meetings: [sync, supplier],
     dictations: [
-      { id: 'd1', startedAt: ms(at(9, 20)), durationMs: 4000, peaks: [0.1, 0.5, 0.7, 0.6, 0.8, 0.4, 0.6, 0.7, 0.3, 0.1] },
-      { id: 'd2', startedAt: ms(at(11, 12)), durationMs: 151000, peaks: null },
-      { id: 'd3', startedAt: ms(at(16, 30)), durationMs: 8800, peaks: null },
+      { id: 'd1', startedAt: ms(at(9, 20)), durationMs: 4000 },
+      { id: 'd2', startedAt: ms(at(11, 12)), durationMs: 151000 },
+      { id: 'd3', startedAt: ms(at(16, 30)), durationMs: 8800 },
     ],
   },
   [yesterday]: {
     date: yesterday, meetings: [],
-    dictations: [{ id: 'd4', startedAt: ms(at(11, 2, 1)), durationMs: 4100, peaks: null }],
+    dictations: [{ id: 'd4', startedAt: ms(at(11, 2, 1)), durationMs: 4100 }],
   },
 };
 
