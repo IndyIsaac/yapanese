@@ -471,6 +471,35 @@ async function run() {
   slow.destroy();
   process.env.PALETTE_DELAY = '0';
 
+  // The status light: a lamp, not words, and never green when dictation would fail.
+  for (const theme of ['light', 'dark']) {
+    const lw = await open(720, 480, theme);
+    const at = (ready, hook, mic, state) => js(lw, `(() => {
+      window.applyMic?.(${mic}); applyReadiness({ ready: ${ready}, hook: ${hook} }); applyState({ state: '${state}' });
+      const s = document.getElementById('status'); const lens = s.querySelector('.led-lens'); const box = s.getBoundingClientRect();
+      const lit = lens && getComputedStyle(lens);
+      return { light: s.dataset.light, text: s.innerText.trim(), title: s.title,
+        said: s.querySelector('.led')?.getAttribute('aria-label'), bg: lit?.backgroundImage, glow: lens && getComputedStyle(lens.parentElement).boxShadow,
+        drag: getComputedStyle(s).getPropertyValue('-webkit-app-region'),
+        fits: box.right <= document.querySelector('.lang-bar').getBoundingClientRect().left
+          && box.left >= document.querySelector('.nav').getBoundingClientRect().right };
+    })()`);
+    const green = await at(true, true, true, 'idle');
+    const red = await at(false, true, true, 'idle');
+    const off = await at(true, null, null, 'idle');
+    const rec = await at(true, true, true, 'recording');
+    const noMic = await at(true, true, false, 'idle');
+    check(`${theme}: ready is a green light and no words`, green.light === 'green' && green.text === '' && green.said === 'Ready to dictate' && green.title === green.said, JSON.stringify(green));
+    check(`${theme}: not ready is a red light with the reason, even when idle`, red.light === 'red' && red.text === 'Setup needed' && red.bg !== green.bg && red.glow !== green.glow, JSON.stringify(red));
+    check(`${theme}: no microphone turns the light red`, noMic.light === 'red' && noMic.text === 'No microphone', JSON.stringify(noMic));
+    check(`${theme}: the light is unlit while starting`, off.light === 'off' && off.text === '' && off.bg !== green.bg && off.bg !== red.bg, JSON.stringify(off));
+    check(`${theme}: recording keeps the green light and says so`, rec.light === 'green' && rec.text === 'Recording', JSON.stringify(rec));
+    check(`${theme}: the light and its words fit the bar at 720 px`, [green, red, off, rec, noMic].every((x) => x.fits), '');
+    // A drag region swallows the pointer, and with it the tooltip.
+    check(`${theme}: the light can be hovered`, green.drag === 'no-drag', green.drag);
+    lw.destroy();
+  }
+
   console.log(failed ? `\n${failed} failed` : '\nall passed');
   app.exit(failed ? 1 : 0);
 }

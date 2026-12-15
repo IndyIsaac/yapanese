@@ -54,7 +54,7 @@ function toast(kind, message) {
 // with a side column of counts; All is every day, newest first, with search.
 // Rows are the same markup on both, so one click handler serves both.
 
-const { renderWords, groupByDay, dayKey, dayHeadline, wordStats, isNewDay } = window.PageLogic;
+const { renderWords, groupByDay, dayKey, dayHeadline, wordStats, isNewDay, statusLight } = window.PageLogic;
 const todayRowsEl = el('today-rows');
 const expanded = new Set();   // long rows the user opened with "Show all"
 let lastTodayKey = null;      // the day Today was last drawn for
@@ -268,8 +268,10 @@ async function loadDevices() {
   } catch {
     select.innerHTML = '<option>Microphone access blocked</option>';
     select.disabled = true;
+    applyMic(false);
     return;
   }
+  applyMic(devices.length > 0);
 
   select.disabled = false;
   const saved = settings.micDevice || '';
@@ -839,7 +841,7 @@ function applySetupProgress(p) {
 async function refreshSetup() {
   setupState = await api.inspectSetup();
   if (!chosenEngine) chosenEngine = setupState.recommended;
-  applyReadiness({ ready: setupState.ready });
+  applyReadiness(setupState);
   renderSetup();
   renderThaiOffer();
 }
@@ -889,6 +891,23 @@ api.on('setup:progress', applySetupProgress);
 // ------------------------------------------------------------------ state
 
 let lastState = 'idle';
+let hookOk = null; // whether the shortcut is being listened for; null until known
+let micOk = null;  // whether there is a microphone to use; null until listed
+
+/** The light in the bar. Words appear beside it only when there is news. */
+function renderLight() {
+  const { light, word, title } = statusLight({ ready: isReady, hook: hookOk, mic: micOk, state: lastState });
+  statusEl.dataset.state = lastState;
+  statusEl.dataset.light = light;
+  statusEl.title = title;
+  statusEl.querySelector('.led').setAttribute('aria-label', title);
+  statusText.textContent = word;
+}
+
+function applyMic(ok) {
+  micOk = ok;
+  renderLight();
+}
 
 function applyState({ state, error, elapsedMs }) {
   lastState = state;
@@ -897,12 +916,7 @@ function applyState({ state, error, elapsedMs }) {
     const note = el('last-timing');
     if (note) note.textContent = `${secs}s to transcribe.`;
   }
-  statusEl.dataset.state = state;
-  statusText.textContent =
-    !isReady ? 'Setup needed' :
-    state === 'recording' ? 'Recording' :
-    state === 'transcribing' ? 'Transcribing' :
-    'Ready';
+  renderLight();
 
   recordLabel.textContent = state === 'recording' ? 'Stop' : state === 'transcribing' ? 'Working…' : 'Record';
   recordBtn.classList.toggle('btn-live', state === 'recording');
@@ -924,14 +938,12 @@ function applyState({ state, error, elapsedMs }) {
  */
 let isReady = true;
 
-function applyReadiness({ ready }) {
+function applyReadiness({ ready, hook }) {
   const changed = isReady !== ready;
   isReady = ready;
+  if (hook !== undefined) hookOk = hook;
   el('setup-dot').hidden = ready;
   el('setup-tab').hidden = ready && currentView !== 'setup';
-  // The rail's status lamp reads as normal-and-idle otherwise, next to a
-  // label saying the app cannot work yet.
-  statusEl.dataset.ready = String(ready);
   document.querySelector('.nav button[data-view="setup"]')
     ?.classList.toggle('needs-attention', !ready);
   applyState({ state: lastState });

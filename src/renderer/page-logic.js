@@ -141,7 +141,24 @@
     return lastKey !== dayKey(now.toISOString());
   }
 
-  const api = { splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay };
+  /**
+   * What the light in the top bar shows. Green has to mean that pressing the
+   * shortcut now would work, so it goes red for anything that would stop it,
+   * naming the first thing to fix. `hook` is null until the shortcut listener
+   * has answered; `mic` is null until the microphones have been listed.
+   */
+  function statusLight({ ready, hook = null, mic = null, state = 'idle' } = {}) {
+    const red = (word, title) => ({ light: 'red', word, title });
+    if (!ready) return red('Setup needed', 'Not ready: setup is not finished');
+    if (state === 'recording') return { light: 'green', word: 'Recording', title: 'Recording' };
+    if (state === 'transcribing') return { light: 'green', word: 'Transcribing', title: 'Transcribing' };
+    if (mic === false) return red('No microphone', 'Not ready: no microphone, or Windows is blocking access to it');
+    if (hook === false) return red('Shortcut off', 'The keyboard shortcut is not working. Use the Record button, or restart Yapanese');
+    if (hook === null) return { light: 'off', word: '', title: 'Starting…' };
+    return { light: 'green', word: '', title: 'Ready to dictate' };
+  }
+
+  const api = { splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay, statusLight };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PageLogic = api;
 })(typeof self !== 'undefined' ? self : this);
