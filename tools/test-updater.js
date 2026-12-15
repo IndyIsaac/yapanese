@@ -30,19 +30,26 @@ Module._load = function (request, ...rest) {
 const UPDATER = require.resolve('../src/main/updater');
 const scheduler = require('../src/main/restart-scheduler');
 
-async function scenario({ autoDownload = false, installThrows = false } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-updater-'));
+// What the next launch would be told.
+const s0 = (dir) => require('../src/main/quiet-relaunch').create({ file: path.join(dir, 'relaunch-quietly') }).consume();
+
+async function scenario({ autoDownload = false, installThrows = false, window = 'focused', version = '1.0.0', dir = null } = {}) {
+  dir = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'yap-updater-'));
+  const view = { window };
+  const lines = [];
+  fs.writeFileSync(path.join(dir, 'current.blockmap'), 'from some other version');
   const calls = { check: 0, download: 0, install: [] };
 
   const autoUpdater = new EventEmitter();
   autoUpdater.checkForUpdates = async () => { calls.check++; };
-  autoUpdater.downloadUpdate = async () => { calls.download++; };
+  autoUpdater.getOrCreateDownloadHelper = async () => ({ cacheDir: dir });
+  autoUpdater.downloadUpdate = async () => { calls.download++; calls.staleMap = fs.existsSync(path.join(dir, 'current.blockmap')); };
   autoUpdater.quitAndInstall = (...args) => {
     calls.install.push(args);
     if (installThrows) throw new Error('installer blocked');
   };
 
-  fakeElectron = { app: { isPackaged: true, isQuitting: false, getPath: () => dir } };
+  fakeElectron = { app: { isPackaged: true, isQuitting: false, getPath: () => dir, getVersion: () => version } };
   fakeUpdaterModule = { autoUpdater };
 
   // Fake clock for the restart countdown only.
@@ -54,8 +61,11 @@ async function scenario({ autoDownload = false, installThrows = false } = {}) {
   const updater = require(UPDATER);
   const settings = { autoDownload };
   const statuses = [];
+  const full = [];
   updater.start({
-    onStatus: (s) => statuses.push(s.state),
+    onStatus: (s) => { statuses.push(s.state); full.push(s); },
+    log: (...a) => lines.push(a.join(' ')),
+    windowState: () => view.window,
     autoDownload: () => settings.autoDownload,
     setTimer: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, at: clock + ms }); return id; },
     clearTimer: (id) => timers.delete(id),
@@ -67,9 +77,10 @@ async function scenario({ autoDownload = false, installThrows = false } = {}) {
   calls.check = 0;
 
   return {
-    updater, autoUpdater, calls, settings, statuses, dir,
+    updater, autoUpdater, calls, settings, statuses, full, lines, view, dir,
     app: fakeElectron.app,
     marker: () => fs.existsSync(path.join(dir, 'relaunch-quietly')),
+    relaunch: () => s0(dir),
     advance(ms) {
       const target = clock + ms;
       for (;;) {
@@ -184,6 +195,101 @@ const IDLE = scheduler.IDLE_MS;
     check('restart now -> installs', s.calls.install.length, 1);
     check('restart now -> relaunch is not quiet', s.marker(), false);
     s.done();
+  }
+
+  // 8. One click does the whole thing: download, then restart as soon as
+  //    nothing is being said, not after half a minute more.
+  const SOON = scheduler.SOON_MS;
+  check('a requested restart waits seconds, not half a minute', SOON > 0 && SOON <= 3000, true);
+  {
+    const s = await scenario();
+    s.available();
+    await s.updater.download({ requested: true });
+    s.downloaded();
+    check('Update pressed -> the bar can say it is about to restart', s.full.at(-1).soon, true);
+    s.advance(SOON); await s.flush();
+    check('Update pressed -> installs without a second click', s.calls.install, [[true, true]]);
+    check('Update pressed, window in front -> comes back in front', s.relaunch(), false);
+    s.done();
+  }
+  {
+    const s = await scenario({ window: 'visible' });
+    s.available(); await s.updater.download({ requested: true }); s.downloaded();
+    s.advance(SOON); await s.flush();
+    check('Update pressed, then another app used -> comes back without taking focus', s.relaunch(), 'beside');
+    s.done();
+  }
+  {
+    const s = await scenario({ window: 'hidden' });
+    s.available(); await s.updater.download({ requested: true }); s.downloaded();
+    s.advance(SOON); await s.flush();
+    check('Update pressed, then window closed -> comes back in the tray', s.relaunch(), 'tray');
+    s.done();
+  }
+  {
+    const s = await scenario();
+    s.available(); await s.updater.download({ requested: true });
+    s.updater.setBusy(true); s.downloaded();
+    s.advance(IDLE * 3); await s.flush();
+    check('Update pressed, then dictating -> never cut off', s.calls.install.length, 0);
+    s.updater.setBusy(false); s.advance(SOON); await s.flush();
+    check('... and restarts once it is done', s.calls.install.length, 1);
+    s.done();
+  }
+  {
+    const s = await scenario({ autoDownload: true });
+    s.available(); await s.flush(); s.downloaded();
+    check('background download -> no "about to restart"', !!s.full.at(-1).soon, false);
+    s.advance(SOON); await s.flush();
+    check('background download -> still waits for real idleness', s.calls.install.length, 0);
+    s.advance(IDLE); await s.flush();
+    check('background download -> comes back in the tray', s.relaunch(), 'tray');
+    s.done();
+  }
+  {
+    const s = await scenario({ installThrows: true });
+    s.available(); await s.updater.download({ requested: true }); s.downloaded();
+    s.advance(SOON); await s.flush();
+    check('requested install fails -> the bar offers the button again', [s.full.at(-1).state, !!s.full.at(-1).soon], ['ready', false]);
+    check('requested install fails -> app carries on', s.app.isQuitting, false);
+    s.done();
+  }
+
+  // 9. The cached block map describes whichever installer was last DOWNLOADED;
+  //    the cached installer is whichever was last INSTALLED. When they differ
+  //    the patch comes out corrupt and all 106 MB are fetched instead of 1.5.
+  {
+    const s = await scenario();
+    s.available(); await s.updater.download({ requested: true });
+    check('download -> the old block map is fetched fresh, not taken from the cache', s.calls.staleMap, false);
+    s.done();
+  }
+  {
+    const s = await scenario();
+    s.autoUpdater.getOrCreateDownloadHelper = undefined;
+    s.available(); const r = await s.updater.download({ requested: true });
+    check('download -> still works if that cannot be cleared', [r.ok, s.calls.download], [true, 1]);
+    s.done();
+  }
+  {
+    const s = await scenario();
+    s.autoUpdater.logger.error('Cannot download differentially, fallback to full download: Error: sha512 checksum mismatch\n    at somewhere');
+    s.autoUpdater.logger.info('Full: 108,330.91 KB, To download: 1,528.49 KB (1%)');
+    s.autoUpdater.logger.info('Redirect to https://example.com');
+    const said = s.lines.join('\n');
+    check('falling back to a full download is logged, in one line', /fallback to full download/.test(said) && !/at somewhere/.test(said), true);
+    check('the download size is logged, the chatter is not', /To download: 1,528/.test(said) && !/Redirect/.test(said), true);
+    s.done();
+  }
+
+  // 10. The first launch of a new version can say so, once.
+  {
+    const a = await scenario({ version: '1.0.0' });
+    check('first launch ever -> nothing to announce', a.updater.consumeUpdatedFrom(), null);
+    const b = await scenario({ version: '1.0.1', dir: a.dir });
+    check('new version -> announces', b.updater.consumeUpdatedFrom(), '1.0.0');
+    check('... once', b.updater.consumeUpdatedFrom(), null);
+    b.done();
   }
 
   console.log(failures === 0 ? '\nall updater tests passed' : `\n${failures} FAILING`);

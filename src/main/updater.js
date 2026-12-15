@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { app } = require('electron');
 const restartScheduler = require('./restart-scheduler');
@@ -19,18 +20,20 @@ const quietRelaunch = require('./quiet-relaunch');
  * not its to make — and this one is otherwise scrupulous about not touching
  * the network. Off by default for that reason.
  *
- * Once an update is downloaded it installs itself: the app restarts into it
- * after half a minute of not being used, so a dictation is never cut off.
+ * Pressing Update is the only click there is: it downloads, then restarts as
+ * soon as nothing is being said. One downloaded in the background waits for
+ * half a minute of not being used instead. Neither ever cuts off a dictation.
  *
  * Every state change is reported through `onStatus`, and the shape is always
- * the same: `{ state, version?, percent?, error? }`.
+ * the same: `{ state, version?, percent?, soon?, error? }`.
  *
  *   idle          nothing known yet
  *   checking      asking GitHub
  *   none          this is the newest release
  *   available     a newer release exists, waiting for the user to say yes
  *   downloading   fetching it, `percent` is 0-100
- *   ready         downloaded and verified, needs a restart to apply
+ *   ready         downloaded and verified, needs a restart to apply; `soon`
+ *                 when that restart was asked for and is seconds away
  *   error         the check or the download failed, `error` says how
  */
 
@@ -50,6 +53,11 @@ let timer = null;
 let autoDownload = () => false;
 let restarter = null;
 let relaunch = null;
+let windowState = () => 'hidden';
+
+// The user pressed Update for the download in hand, rather than it having
+// started in the background.
+let requested = false;
 
 // An installer that will not start is not retried forever in the background;
 // "Restart now" still works after this many.
@@ -81,13 +89,21 @@ function attach() {
   // scheduler, which waits for the app to be idle.
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
-  updater.logger = null;
+  // Only what explains a slow update: the size, and why a small one turned
+  // into the whole installer. That fallback used to be silent.
+  const firstLine = (m) => String(m?.message || m).split(/\r?\n/)[0];
+  updater.logger = {
+    info: (m) => { if (/^Full: /.test(String(m))) logLine('update:', firstLine(m)); },
+    warn: () => {},
+    error: (m) => logLine('update: problem —', firstLine(m)),
+  };
 
   updater.on('error', (err) => {
     // A failed check is not worth interrupting anyone over — no network, a
     // rate limit, GitHub having a bad afternoon. It is recorded and the next
     // check tries again.
     logLine('update: error —', err?.message || String(err));
+    requested = false;
     set({ state: 'error', error: err?.message || 'Could not reach the update server.' });
   });
 
@@ -107,10 +123,11 @@ function attach() {
 
   updater.on('update-downloaded', (info) => {
     logLine('update: downloaded —', info.version);
-    set({ state: 'ready', version: info.version, notes: releaseNotes(info) });
-    logLine('update: will restart after', restartScheduler.IDLE_MS / 1000, 's idle');
+    const wait = requested ? restartScheduler.SOON_MS : restartScheduler.IDLE_MS;
+    set({ state: 'ready', version: info.version, notes: releaseNotes(info), soon: requested });
+    logLine('update: will restart after', wait / 1000, 's idle');
     autoAttempts = 0;
-    restarter?.arm();
+    restarter?.arm(wait);
   });
 
   return updater;
@@ -159,18 +176,41 @@ async function check({ silent = true } = {}) {
   return status;
 }
 
-async function download() {
+/**
+ * Makes sure an update is compared against the version actually installed.
+ *
+ * electron-updater fetches only what changed by comparing two block maps, and
+ * takes the old one from its cache. That one describes the last installer
+ * DOWNLOADED, while the installer it patches is the last one INSTALLED. Skip a
+ * version, or install one by hand, and they differ: the patch fails its
+ * checksum and the whole installer is fetched, 106 MB instead of 1.5. With the
+ * cached map gone it gets the right one from the release of this version.
+ */
+async function dropCachedBlockMap() {
+  try {
+    const { cacheDir } = await attach().getOrCreateDownloadHelper();
+    fs.rmSync(path.join(cacheDir, 'current.blockmap'), { force: true });
+  } catch (err) {
+    logLine('update: could not clear the old block map —', err?.message || String(err));
+  }
+}
+
+/** `requested`: the user pressed Update, so restart once it is here. */
+async function download({ requested: asked = false } = {}) {
   if (!supported()) return { ok: false, error: 'Updates only apply to an installed copy.' };
+  if (asked) requested = true;
   // A background download may already be under way when the button is
   // pressed, or be done.
   if (status.state === 'downloading' || status.state === 'ready') return { ok: true };
   try {
     set({ state: 'downloading', version: status.version, percent: 0 });
+    await dropCachedBlockMap();
     await attach().downloadUpdate();
     return { ok: true };
   } catch (err) {
     const message = err?.message || 'The update could not be downloaded.';
     logLine('update: download failed —', message);
+    requested = false;
     set({ state: 'error', error: message });
     return { ok: false, error: message };
   }
@@ -180,16 +220,16 @@ async function download() {
  * Restart into the new version.
  *
  * `isSilent: true` skips the installer's wizard: either the user pressed
- * "Restart now", or they left the app idle with an update waiting, which the
- * update bar says will install it. The second argument reopens the app
- * afterwards. `quiet` is the automatic case, whose relaunch stays in the tray
- * rather than opening a window over whatever the user is doing.
+ * Update or "Restart now", or they left the app idle with an update waiting,
+ * which the update bar says will install it. The second argument reopens the
+ * app afterwards. `comeBack` is how: 'front', or one of quiet-relaunch's, so
+ * that a restart nobody is watching does not open a window over their work.
  */
-function install({ quiet = false } = {}) {
+function install({ comeBack = 'front', automatic = false } = {}) {
   if (!supported() || status.state !== 'ready') return { ok: false };
-  logLine('update: installing', status.version, quiet ? '(automatic)' : '');
+  logLine('update: installing', status.version, automatic ? '(automatic)' : '');
   restarter?.disarm();
-  if (quiet) relaunch?.mark();
+  if (comeBack !== 'front') relaunch?.mark(comeBack);
   app.isQuitting = true;
   setImmediate(() => {
     try {
@@ -200,20 +240,25 @@ function install({ quiet = false } = {}) {
       logLine('update: install failed —', err?.message || String(err));
       app.isQuitting = false;
       relaunch?.clear();
-      if (quiet && autoAttempts < MAX_AUTO_ATTEMPTS) restarter?.arm();
+      // Whoever is waiting gets the button back rather than a promise.
+      requested = false;
+      set({ ...status, soon: false });
+      if (automatic && autoAttempts < MAX_AUTO_ATTEMPTS) restarter?.arm();
     }
   });
   return { ok: true };
 }
 
 /**
- * `autoDownload` reads the setting. `setTimer`/`clearTimer` exist for tests.
+ * `autoDownload` reads the setting. `windowState` says whether the main window
+ * is 'focused', 'visible' or 'hidden'. `setTimer`/`clearTimer` exist for tests.
  * Busy and idle are reported separately, through setBusy(), as they change.
  */
-function start({ onStatus, log, autoDownload: shouldAutoDownload, setTimer, clearTimer }) {
+function start({ onStatus, log, autoDownload: shouldAutoDownload, windowState: readWindow, setTimer, clearTimer }) {
   report = onStatus || (() => {});
   logLine = log || (() => {});
   if (shouldAutoDownload) autoDownload = shouldAutoDownload;
+  if (readWindow) windowState = readWindow;
 
   if (!supported()) {
     logLine('update: skipped — not a packaged build');
@@ -225,7 +270,9 @@ function start({ onStatus, log, autoDownload: shouldAutoDownload, setTimer, clea
     restart: () => {
       autoAttempts++;
       logLine('update: idle, restarting into', status.version);
-      install({ quiet: true });
+      // Asked for: leave the screen as it was. Otherwise nobody is expecting it.
+      const view = requested ? windowState() : 'hidden';
+      install({ automatic: true, comeBack: view === 'focused' ? 'front' : view === 'visible' ? 'beside' : 'tray' });
     },
     ...(setTimer && { setTimer }),
     ...(clearTimer && { clearTimer }),
@@ -243,11 +290,24 @@ function quietRelaunchFile() {
 }
 
 /**
- * Whether this launch is the app coming back from an automatic update. Read
- * once, at startup; works before start() has run.
+ * How this launch should come back from an update: 'tray', 'beside' (shown
+ * without focus), or false for an ordinary launch. Read once, at startup;
+ * works before start() has run.
  */
 function consumeQuietRelaunch() {
   return quietRelaunch.create({ file: quietRelaunchFile() }).consume();
+}
+
+/** The version that ran before this one, the first time a new one runs; else
+ *  null. Read once, at startup. */
+function consumeUpdatedFrom() {
+  if (!supported()) return null;
+  const file = path.join(app.getPath('userData'), 'last-version');
+  let before = null;
+  try { before = fs.readFileSync(file, 'utf8').trim() || null; } catch {}
+  if (before === app.getVersion()) return null;
+  try { fs.writeFileSync(file, app.getVersion()); } catch {}
+  return before;
 }
 
 /** Called by main whenever a dictation, a model install or a
@@ -263,7 +323,7 @@ function stop() {
 }
 
 module.exports = {
-  start, stop, check, download, install, setBusy, consumeQuietRelaunch,
+  start, stop, check, download, install, setBusy, consumeQuietRelaunch, consumeUpdatedFrom,
   settingsChanged: maybeAutoDownload,
   current: () => status,
 };

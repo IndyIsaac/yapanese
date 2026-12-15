@@ -19,3 +19,46 @@
 !macro customInstall
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x1000, p 0, p 0)'
 !macroend
+
+; Is the app still running? electron-builder's own check asks PowerShell, at
+; least three times, and then the old version's uninstaller asks all over
+; again. Each one takes 1 to 5 seconds, so an update spent far longer asking
+; than installing.
+;
+; Windows will not open a running program's file for writing, which answers the
+; same question in no time. During an update the app is already closing itself,
+; so this waits for it, up to 10 seconds. Only if it is still running after
+; that, or this is not an update, does the stock check take over: it closes the
+; app, or asks the user to.
+!include "getProcessInfo.nsh"
+Var pid
+
+!macro customCheckAppRunning
+  StrCpy $R1 0
+  ${Do}
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      StrCpy $R1 "free"
+      ${ExitDo}
+    ${EndIf}
+    ClearErrors
+    FileOpen $R0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" a
+    ${IfNot} ${Errors}
+      FileClose $R0
+      StrCpy $R1 "free"
+      ${ExitDo}
+    ${EndIf}
+    ${IfNot} ${isUpdated}
+      ${ExitDo}
+    ${EndIf}
+    ${If} $R1 >= 100
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    Sleep 100
+  ${Loop}
+  ClearErrors
+  ${If} $R1 != "free"
+    !insertmacro IS_POWERSHELL_AVAILABLE
+    !insertmacro _CHECK_APP_RUNNING
+  ${EndIf}
+!macroend

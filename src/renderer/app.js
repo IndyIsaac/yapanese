@@ -544,9 +544,9 @@ el('clear-history').addEventListener('click', async () => {
  * One bar, one button.
  *
  * Most people running this will never look at a changelog or a releases page.
- * The whole interaction is: something is available, press this. Once it has
- * downloaded, the app restarts into it by itself after half a minute of not
- * being used, or straight away from "Restart now". Dismissing it hides the bar for this session only — the
+ * The whole interaction is: something is available, press this. It downloads,
+ * restarts and comes back. One fetched in the background restarts after half a
+ * minute of not being used, or straight away from "Restart now". Dismissing it hides the bar for this session only — the
  * next launch offers it again, because an update that fixes the bug you are
  * about to hit should keep asking.
  */
@@ -565,6 +565,7 @@ function renderUpdate(status) {
   bar.hidden = false;
   bar.dataset.state = status.state;
   progress.hidden = status.state !== 'downloading';
+  el('update-dismiss').hidden = !!status.soon;
 
   if (status.state === 'available') {
     el('update-title').textContent = `Version ${status.version} is available`;
@@ -576,6 +577,11 @@ function renderUpdate(status) {
     el('update-note').textContent = 'You can keep using Yapanese while this finishes.';
     el('update-fill').style.width = `${status.percent || 0}%`;
     action.textContent = `${status.percent || 0}%`;
+    action.disabled = true;
+  } else if (status.soon) {
+    el('update-title').textContent = `Updating to version ${status.version}`;
+    el('update-note').textContent = 'Yapanese closes for a few seconds and comes back by itself.';
+    action.textContent = 'Restarting…';
     action.disabled = true;
   } else {
     el('update-title').textContent = `Version ${status.version} is ready`;
@@ -612,6 +618,7 @@ function renderUpdateSetting(status) {
     status.state === 'checking' ? 'Checking…'
     : status.state === 'available' ? `${status.version} available.`
     : status.state === 'downloading' ? `Downloading ${status.version} — ${status.percent || 0}%`
+    : status.soon ? `Restarting into ${status.version}…`
     : status.state === 'ready' ? `${status.version} ready — installs when idle.`
     : status.state === 'error' ? 'Could not reach GitHub.'
     : status.unsupported ? 'Installed copies only.'

@@ -320,15 +320,16 @@ Yapanese checks GitHub for a newer release a few seconds after launch and
 every six hours after that. When there is one, a bar appears at the top of the
 window: what the version is, one line on what changed, and a button.
 
-Nothing is downloaded until that button is pressed. An app that quietly pulls
-a hundred megabytes over somebody's tethered connection has made a decision
-that was not its to make — and this one is otherwise careful never to touch
-the network. If you would rather not be asked, turn on **Download updates in
+Press it and that is all: Yapanese downloads what changed (usually a couple of
+megabytes, not the whole installer), restarts, and comes back. It never cuts
+off a dictation.
+
+Nothing is downloaded until that button is pressed, because this app is
+otherwise careful never to touch the network. If you would rather not be asked, turn on **Download updates in
 the background** in Settings › Updates.
 
-Once downloaded, the update installs itself: Yapanese restarts into the new
-version after it has been left alone for half a minute, so it never cuts off a
-dictation. **Restart now** on the bar does it straight away.
+One downloaded in the background installs after Yapanese has been left alone
+for half a minute. **Restart now** on the bar does it straight away.
 
 <details>
 <summary>Cutting a release</summary>
