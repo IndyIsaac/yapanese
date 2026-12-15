@@ -338,8 +338,17 @@ function askThai(st) {
   return st;
 }
 
-function showMainWindow(view) {
+/** Said once, the first time the window opens after an update. */
+let updateNews = null;
+
+function showMainWindow(view, { focus = true } = {}) {
   if (!mainWindow) createMainWindow();
+  if (updateNews) {
+    const news = { kind: 'good', message: updateNews };
+    updateNews = null;
+    if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', () => mainWindow?.webContents.send('toast', news));
+    else mainWindow.webContents.send('toast', news);
+  }
   if (view) {
     // At launch this runs a few milliseconds after the window is created, long
     // before the renderer exists to hear it. Sending anyway would silently
@@ -351,6 +360,7 @@ function showMainWindow(view) {
       mainWindow.webContents.send('navigate', view);
     }
   }
+  if (!focus) { mainWindow.showInactive(); return; }
   mainWindow.show();
   mainWindow.focus();
 }
@@ -1549,7 +1559,7 @@ function onUpdateStatus(next) {
 
 ipcMain.handle('update:get', () => updateStatus);
 ipcMain.handle('update:check', () => updater.check({ silent: false }));
-ipcMain.handle('update:download', () => updater.download());
+ipcMain.handle('update:download', () => updater.download({ requested: true }));
 ipcMain.handle('update:install', () => updater.install());
 
 /** Clicking the pill opens the transcript it is telling you about. */
@@ -1807,15 +1817,16 @@ if (!app.requestSingleInstanceLock()) {
     // asked for — including at login, because starting hidden and silently
     // broken is how a user ends up thinking the app does not work.
     //
-    // Coming back from an automatic update counts as hidden too: it happened
-    // while the user was busy elsewhere, and a window appearing would take
-    // their focus mid-sentence.
-    const quietRelaunch = updater.consumeQuietRelaunch();
-    if (quietRelaunch) log('startup: back from an automatic update, staying in the tray');
+    // Coming back from an update leaves the screen as it was: in the tray if
+    // nobody asked for it or the window was closed, and without taking focus
+    // if the user has moved on to something else.
+    const comeBack = updater.consumeQuietRelaunch();
+    if (comeBack) log('startup: back from an update,', comeBack);
+    if (updater.consumeUpdatedFrom()) updateNews = `Updated to Yapanese ${app.getVersion()}.`;
     rotateLog(path.join(app.getPath('userData'), 'llama-server.log')); // it only ever grew
     if (state0.ready) startEngines();
     if (!state0.ready) showMainWindow('setup');
-    else if (!process.argv.includes('--hidden') && !quietRelaunch) showMainWindow('history');
+    else if (!process.argv.includes('--hidden') && comeBack !== 'tray') showMainWindow('history', { focus: comeBack !== 'beside' });
 
     // Test hook (tools/test-meeting-e2e.js): run a meeting for N seconds.
     const testSeconds = Number(process.env.YAPANESE_MEETING_TEST_SECONDS || 0);
@@ -1844,6 +1855,7 @@ if (!app.requestSingleInstanceLock()) {
       onStatus: onUpdateStatus,
       log,
       autoDownload: () => !!store.settings().autoDownloadUpdates,
+      windowState: () => (!mainWindow?.isVisible() || mainWindow.isMinimized() ? 'hidden' : mainWindow.isFocused() ? 'focused' : 'visible'),
     });
   });
 

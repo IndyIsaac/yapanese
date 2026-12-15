@@ -19,6 +19,10 @@
 // that the update is in place well before the machine is next needed.
 const IDLE_MS = 30_000;
 
+// When the user pressed Update they are waiting for it: just long enough to
+// read that it is about to happen, and still never during a dictation.
+const SOON_MS = 2_500;
+
 function create({
   restart,
   setTimer = setTimeout,
@@ -27,6 +31,7 @@ function create({
   let timer = null;
   let armed = false;
   let busy = false;
+  let wait = IDLE_MS;
 
   function cancel() {
     if (timer) clearTimer(timer);
@@ -40,14 +45,15 @@ function create({
       timer = null;
       armed = false;
       restart();
-    }, IDLE_MS);
+    }, wait);
   }
 
   return {
     /** Start waiting for an idle stretch. Calling it again changes nothing. */
-    arm() {
+    arm(ms = IDLE_MS) {
       if (armed) return;
       armed = true;
+      wait = ms;
       countFromNow();
     },
 
@@ -67,4 +73,4 @@ function create({
   };
 }
 
-module.exports = { create, IDLE_MS };
+module.exports = { create, IDLE_MS, SOON_MS };

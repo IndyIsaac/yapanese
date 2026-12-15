@@ -152,6 +152,18 @@ async function run() {
     hud.destroy();
   }
 
+  // ---- The update bar: one press, then it says what is happening.
+  const up = await open(940, 660, 'light');
+  const bar = (status) => js(up, `(() => { renderUpdate(${JSON.stringify(status)}); const a = document.getElementById('update-action');
+    return { hidden: document.getElementById('update-bar').hidden, title: document.getElementById('update-title').textContent, note: document.getElementById('update-note').textContent,
+             action: a.textContent, disabled: a.disabled, dismiss: !document.getElementById('update-dismiss').hidden, setting: (renderUpdateSetting(${JSON.stringify(status)}), document.getElementById('update-state').textContent) }; })()`);
+  const soon = await bar({ state: 'ready', version: '9.9.9', soon: true });
+  check('update: after pressing Update it says it is restarting, with nothing left to press',
+    soon.title === 'Updating to version 9.9.9' && /comes back by itself/.test(soon.note) && soon.disabled && !soon.dismiss && /Restarting/.test(soon.setting), JSON.stringify(soon));
+  const later = await bar({ state: 'ready', version: '9.9.9' });
+  check('update: one downloaded in the background still offers Restart now', later.action === 'Restart now' && !later.disabled && later.dismiss, JSON.stringify(later));
+  up.destroy();
+
   // ---- Meetings view, against the stub's two sample days.
   const [mtSync, mtCall] = Object.values(fixture.meetingDays).sort((a, b) => b.date.localeCompare(a.date))[0].meetings.map((m) => m.file);
   const mt = await open(940, 660, 'light');

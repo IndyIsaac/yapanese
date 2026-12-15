@@ -155,8 +155,13 @@ const IDLE = scheduler.IDLE_MS;
 
   q.mark();
   clock += 8_000;                      // the installer runs, the app comes back
-  check('marked just now -> relaunch quietly', q.consume(), true);
+  check('marked just now -> relaunch in the tray', q.consume(), 'tray');
   check('marker is used once', q.consume(), false);
+
+  q.mark('beside');
+  check('marked beside -> relaunch without focus', q.consume(), 'beside');
+  fs.writeFileSync(path.join(dir, 'relaunch-quietly'), String(clock));
+  check('marker from before 0.6.2 -> the tray', q.consume(), 'tray');
 
   q.mark();
   clock += quietRelaunch.MAX_AGE_MS + 1;

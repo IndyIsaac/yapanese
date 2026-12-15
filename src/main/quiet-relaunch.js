@@ -3,8 +3,12 @@
 const fs = require('node:fs');
 
 /**
- * Tells the next launch that it is the app coming back from an automatic
- * update, so it stays in the tray instead of opening its window.
+ * Tells the next launch that it is the app coming back from an update, and how:
+ *
+ *   tray     stay in the tray, no window
+ *   beside   show the window without taking focus from what is being used
+ *
+ * No marker means the usual: open the window in front.
  *
  * electron-updater relaunches the app with no arguments, so there is no way
  * to pass `--hidden` through the installer. A timestamp file does the job,
@@ -22,19 +26,23 @@ function create({ file, now = Date.now }) {
   }
 
   return {
-    mark() {
-      try { fs.writeFileSync(file, String(now())); } catch {}
+    mark(how = 'tray') {
+      try { fs.writeFileSync(file, `${now()} ${how}`); } catch {}
     },
 
     clear,
 
-    /** Whether this launch is the quiet relaunch. Only ever true once. */
+    /** How this launch should come back, or false if it is an ordinary one.
+     *  Only ever says so once. Versions before 0.6.2 wrote the time alone,
+     *  meaning the tray. */
     consume() {
-      let written;
-      try { written = Number(fs.readFileSync(file, 'utf8')); } catch { return false; }
+      let text;
+      try { text = fs.readFileSync(file, 'utf8'); } catch { return false; }
       clear();
-      const age = now() - written;
-      return Number.isFinite(written) && age >= 0 && age < MAX_AGE_MS;
+      const [written, how = 'tray'] = text.trim().split(' ');
+      const age = now() - Number(written);
+      if (!(age >= 0 && age < MAX_AGE_MS)) return false;
+      return how === 'beside' ? 'beside' : 'tray';
     },
   };
 }
