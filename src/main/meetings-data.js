@@ -118,15 +118,6 @@ async function envelopeFor(audioDir, rate = 10) {
   return env;
 }
 
-/** The kept copy of a dictation, by its local start time to the second. */
-function recordingFor(entry, dir) {
-  const d = new Date(entry && entry.startedAt);
-  if (Number.isNaN(d.getTime())) return null;
-  const name = `${localDate(d)} ${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())} Dictation.wav`;
-  const p = path.join(dir, name);
-  return fs.existsSync(p) ? p : null;
-}
-
 function audioDirFor(meetingsDir, file) {
   return path.join(meetingsDir, `${file.replace(/\.txt$/i, '')} audio`);
 }
@@ -171,7 +162,7 @@ async function loadMeeting(meetingsDir, file, history) {
 }
 
 /** Everything that happened on one local day, in time order. */
-async function loadDay({ date, meetingsDir, recordingsDir, history = [] }) {
+async function loadDay({ date, meetingsDir, history = [] }) {
   const meetings = [];
   for (const f of meetingFiles(meetingsDir).filter((x) => meetingDate(x).slice(0, 10) === date)) {
     meetings.push(await loadMeeting(meetingsDir, f, history));
@@ -180,10 +171,7 @@ async function loadDay({ date, meetingsDir, recordingsDir, history = [] }) {
   const dictations = [];
   for (const e of history) {
     if (e.kind === 'meeting' || Number.isNaN(Date.parse(e.startedAt)) || localDate(new Date(e.startedAt)) !== date) continue;
-    const kept = recordingsDir ? recordingFor(e, recordingsDir) : null;
-    let p = null;
-    if (kept) { try { p = peaksOf(await fs.promises.readFile(kept)); } catch {} }
-    dictations.push({ id: e.id, startedAt: Date.parse(e.startedAt), durationMs: e.durationMs || 0, peaks: p ? p.peaks : null });
+    dictations.push({ id: e.id, startedAt: Date.parse(e.startedAt), durationMs: e.durationMs || 0 });
   }
   dictations.sort((x, y) => x.startedAt - y.startedAt);
   return { date, meetings, dictations };
@@ -229,4 +217,4 @@ function segmentPath(meetingsDir, file, segFile) {
   return path.dirname(p) === dir ? p : null;
 }
 
-module.exports = { peaksOf, sideEnvelopes, recordingFor, loadDay, listDays, meetingPath, segments, segmentPath };
+module.exports = { peaksOf, sideEnvelopes, loadDay, listDays, meetingPath, segments, segmentPath };

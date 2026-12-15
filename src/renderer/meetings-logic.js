@@ -9,7 +9,7 @@
  *   { date: 'YYYY-MM-DD',
  *     meetings: [{ file, title, startedAt, durationMs|null, mode|null,
  *                  lines: [{ clock, speaker, text }], audio|null }],
- *     dictations: [{ id, startedAt, durationMs, peaks|null }] }
+ *     dictations: [{ id, startedAt, durationMs }] }
  * Times are milliseconds since the epoch.
  */
 (function (root) {
@@ -104,16 +104,63 @@
     return [...by].map(([voice, ms]) => ({ voice, ms, share: ms / total })).sort((a, b) => b.ms - a.ms);
   }
 
-  /** The meeting running at `ms`; where two overlap, the later one. */
-  function meetingAt(day, ms) {
-    let best = null;
-    for (const m of day.meetings || []) {
-      if (ms >= m.startedAt && ms < meetingEnd(m) && (!best || m.startedAt > best.startedAt)) best = m;
-    }
-    return best ? best.file : null;
+  // ---- one meeting, zoomed. `pps` is pixels per second, `w` the width in sight.
+
+  const MAX_PPS = 30;        // a 3 px bar is then one loudness sample (10 a second)
+  const OPENING_S = 120;
+  const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  const LABEL_PX = 64;
+
+  /** How long the tracks run: the meeting's length, but never short of its last line. */
+  function trackMs(meeting) {
+    const c = clips(meeting);
+    const last = c.length ? c[c.length - 1].endMs : meeting.startedAt;
+    return Math.max(1000, Math.max(meetingEnd(meeting), last) - meeting.startedAt);
   }
 
-  const api = { clockMs, wordCount, clips, meetingEnd, lanes, range, x, talkShare, meetingAt };
+  /** Out to the whole meeting, in to where there is nothing more to see. */
+  function zoomLimits(ms, w) {
+    const min = w / (Math.max(1000, ms) / 1000);
+    return { min, max: Math.max(min, MAX_PPS) };
+  }
+
+  function clampZoom(pps, ms, w) {
+    const { min, max } = zoomLimits(ms, w);
+    return Math.max(min, Math.min(max, pps));
+  }
+
+  /** Two minutes in sight: fitting an hour would leave every line a sliver. */
+  function openingZoom(ms, w) { return clampZoom(w / OPENING_S, ms, w); }
+
+  /** Where to scroll so what sits `at` px into view stays there through a zoom. */
+  function zoomScroll(scrollLeft, at, from, to) {
+    return Math.max(0, ((scrollLeft + at) * to) / from - at);
+  }
+
+  /** Seconds between ruler labels: the smallest round step with room for one. */
+  function rulerStep(pps) {
+    return STEPS.find((s) => s * pps >= LABEL_PX) || STEPS[STEPS.length - 1];
+  }
+
+  function elapsed(sec) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = String(Math.floor(sec % 60)).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  }
+
+  function inSpan(list, fromMs, toMs) {
+    return list.filter((c) => c.endMs >= fromMs && c.startMs <= toMs);
+  }
+
+  /** The line running `ms` into the meeting, else the last one before it. */
+  function lineAt(meeting, ms) {
+    let at = 0;
+    meeting.lines.forEach((l, i) => { if (clockMs(l.clock) <= ms) at = i; });
+    return at;
+  }
+
+  const api = { clockMs, wordCount, clips, meetingEnd, lanes, range, x, talkShare, trackMs, zoomLimits, clampZoom, openingZoom, zoomScroll, rulerStep, elapsed, inSpan, lineAt };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MeetingsLogic = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -165,25 +165,26 @@ async function run() {
   check('meetings: the tab sits between All and Settings and opens the view',
     tab.on && tab.names.indexOf('meetings') === tab.names.indexOf('all') + 1 && tab.names.indexOf('settings') === tab.names.indexOf('meetings') + 1, JSON.stringify(tab));
   await settle();
-  const lanes = await js(mt, `[...document.querySelectorAll('#mt-lanes .lane')].map((l) => l.dataset.voice)`);
-  check('meetings: one lane per voice, Me first, then in order of first speaking', JSON.stringify(lanes) === JSON.stringify(['Me', 'Speaker 2', 'Speaker 3', 'Speaker 4']), JSON.stringify(lanes));
-  const clipKinds = await js(mt, `(() => {
-    const kept = document.querySelector('.clip[data-file="${mtSync}"]');
-    const flat = document.querySelector('.clip[data-file="${mtCall}"]');
-    return { keptBars: kept ? kept.querySelectorAll('i').length : -1, keptFlat: kept ? kept.classList.contains('flat') : null,
-             flat: flat ? flat.classList.contains('flat') : null, flatBars: flat ? flat.querySelectorAll('i').length : -1 };
-  })()`);
-  check('meetings: a clip with kept audio draws bars, one without is a flat bar', clipKinds.keptBars > 0 && !clipKinds.keptFlat && clipKinds.flat && clipKinds.flatBars === 0, JSON.stringify(clipKinds));
+  const lanes = () => js(mt, `[...document.querySelectorAll('#mt-lanes .lane')].map((l) => l.dataset.voice)`);
+  const callLanes = await lanes();
+  const flat = await js(mt, `(() => { const c = document.querySelector('#mt-lanes .clip'); return { flat: c.classList.contains('flat'), bars: c.querySelectorAll('i').length }; })()`);
+  await js(mt, `document.querySelector('.band[data-file="${mtSync}"]').click()`);
+  const syncLanes = await lanes();
+  check('meetings: the tracks hold only the open meeting, Me first, then in order of first speaking',
+    JSON.stringify([callLanes, syncLanes]) === JSON.stringify([['Me', 'Speaker 2', 'Speaker 4'], ['Me', 'Speaker 2', 'Speaker 3']]), JSON.stringify([callLanes, syncLanes]));
+  const barred = await js(mt, `(() => { const c = document.querySelector('#mt-lanes .clip'); return { flat: c.classList.contains('flat'), bars: c.querySelectorAll('i').length }; })()`);
+  check('meetings: a clip with kept audio draws bars, one without is a flat bar', barred.bars > 3 && !barred.flat && flat.flat && flat.bars === 0, JSON.stringify({ barred, flat }));
+  await js(mt, `document.querySelector('.band[data-file="${mtCall}"]').click()`);
   const meColour = await js(mt, `(() => {
     const rgb = (v) => { const p = document.createElement('span'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
     const clip = document.querySelector('.lane[data-voice="Me"] .clip');
-    const dot = document.querySelector('.lane[data-voice="Me"] .lane-dot');
+    const dot = document.querySelector('.lane-label[data-voice="Me"] .lane-dot');
     return { clip: clip && getComputedStyle(clip).color, dot: dot && getComputedStyle(dot).backgroundColor, ink: rgb('var(--ink)'), thai: rgb('var(--thai)') };
   })()`);
   check('meetings: the Me lane is ink, never the Thai red', meColour.clip === meColour.ink && meColour.dot === meColour.ink && meColour.clip !== meColour.thai, JSON.stringify(meColour));
   const voices = await js(mt, `(() => {
     const rgb = (v) => { const p = document.createElement('span'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
-    return { lanes: [...document.querySelectorAll('#mt-lanes .lane-dot')].map((d) => getComputedStyle(d).backgroundColor), thai: rgb('var(--thai)') };
+    return { lanes: [...document.querySelectorAll('#mt-names .lane-dot')].map((d) => getComputedStyle(d).backgroundColor), thai: rgb('var(--thai)') };
   })()`);
   check('meetings: every voice has its own colour and none is red', new Set(voices.lanes).size === voices.lanes.length && !voices.lanes.includes(voices.thai), JSON.stringify(voices));
   const picked = await js(mt, `(() => {
@@ -199,9 +200,82 @@ async function run() {
   check('meetings: without kept audio the note is verbatim and there is no play button',
     picked.firstNote === 'Turn on Keep recordings in Settings to see and play the audio.' && picked.playHidden, JSON.stringify(picked));
   check('meetings: clicking a meeting band selects it and shows its transcript',
-    picked.then === 'Meeting at 10:00' && picked.sel === mtSync && picked.rows === 12 && picked.note === 'Audio kept' && !picked.play, JSON.stringify(picked));
+    picked.then === 'Meeting at 10:00' && picked.sel === mtSync && picked.rows === 24 && picked.note === 'Audio kept' && !picked.play, JSON.stringify(picked));
   const thaiLine = await js(mt, `!!document.querySelector('#mt-lines .mt-line .th')`);
   check('meetings: Thai in the transcript is marked', thaiLine);
+  // ---- Zoom, with the kept-audio meeting open.
+  const track = () => js(mt, `(() => { const s = document.getElementById('mt-scroll'), c = document.querySelector('#mt-lanes .clip[data-line="0"]');
+    return { view: s.clientWidth, all: s.scrollWidth, left: Math.round(s.scrollLeft), bar: s.offsetHeight - s.clientHeight, clip: c ? Math.round(c.getBoundingClientRect().width) : 0,
+             out: document.getElementById('mt-zoom-out').disabled, in: document.getElementById('mt-zoom-in').disabled, fit: document.getElementById('mt-zoom-fit').disabled }; })()`);
+  const opened = await track();
+  check('zoom: a meeting opens at a readable size, with more to scroll to', opened.clip >= 15 && opened.all > opened.view * 1.5 && !opened.out && !opened.in, JSON.stringify(opened));
+  check('zoom: the scrollbar is the slim one the app draws, not the browser default', opened.bar === 12, JSON.stringify(opened));
+  await js(mt, "document.getElementById('mt-zoom-in').click()");
+  const zoomed = await track();
+  check('zoom: + makes clips wider', zoomed.clip > opened.clip * 1.3, JSON.stringify({ opened, zoomed }));
+  await js(mt, "document.getElementById('mt-zoom-fit').click()");
+  const fitted = await track();
+  check('zoom: Fit shows the whole meeting, with no scrollbar and nothing further out', fitted.all === fitted.view && fitted.bar === 0 && fitted.out && fitted.fit && !fitted.in, JSON.stringify(fitted));
+  const wheel = await js(mt, `(() => {
+    const s = document.getElementById('mt-scroll'), box = s.getBoundingClientRect(), at = 300;
+    const under = () => (s.scrollLeft + at) / s.scrollWidth;
+    const roll = (ctrlKey) => { const e = new WheelEvent('wheel', { deltaY: -100, ctrlKey, clientX: box.left + at, clientY: box.top + 30, bubbles: true, cancelable: true }); s.dispatchEvent(e); return e.defaultPrevented; };
+    const w0 = s.scrollWidth, plain = roll(false), w1 = s.scrollWidth, u0 = under();
+    let ctrl; for (let i = 0; i < 4; i++) ctrl = roll(true);
+    return { plain, ctrl, same: w0 === w1, grew: s.scrollWidth / w1, drift: Math.abs(under() - u0) };
+  })()`);
+  check('zoom: Ctrl + scroll zooms around the pointer, a plain scroll is left alone', !wheel.plain && wheel.ctrl && wheel.same && wheel.grew > 1.5 && wheel.drift < 0.005, JSON.stringify(wheel));
+
+  // ---- Picking a moment.
+  const line = () => js(mt, `(() => {
+    const on = document.querySelector('#mt-lines .mt-line.on'), r = on.getBoundingClientRect(), b = document.querySelector('.mt-body').getBoundingClientRect();
+    const s = document.getElementById('mt-scroll').getBoundingClientRect(), p = document.getElementById('mt-playhead').getBoundingClientRect();
+    return { line: Number(on.dataset.i), rowSeen: r.top >= b.top - 1 && r.bottom <= b.bottom + 1, headSeen: p.left >= s.left - 1 && p.left <= s.right,
+             page: document.querySelector('.meetings').scrollTop, sel: document.querySelector('#mt-lanes .clip.sel')?.dataset.line }; })()`);
+  await js(mt, "document.getElementById('mt-zoom-fit').click(); document.querySelector('#mt-lanes .clip[data-line=\"20\"]').click()");
+  const clicked = await line();
+  check('tracks: clicking a clip selects its line, and the timeline stays in sight', clicked.line === 20 && clicked.sel === '20' && clicked.rowSeen && clicked.page === 0, JSON.stringify(clicked));
+  const gap = await js(mt, `(() => {
+    const c = document.getElementById('mt-canvas').getBoundingClientRect(), a = document.querySelector('#mt-lanes .clip[data-line="5"]').getBoundingClientRect();
+    document.getElementById('mt-canvas').dispatchEvent(new MouseEvent('click', { clientX: a.right + 6, clientY: c.top + 5, bubbles: true }));
+    return Number(document.querySelector('#mt-lines .mt-line.on').dataset.i); })()`);
+  check('tracks: clicking a quiet stretch selects the line before it', gap === 5, String(gap));
+  await js(mt, "Meetings.zoomTo(12); Meetings.selectLine(0); Meetings.selectLine(23)");
+  const end = await line();
+  check('tracks: selecting a line out of sight brings it into view', end.line === 23 && end.headSeen && end.sel === '23', JSON.stringify(end));
+
+  // A dictation landing refreshes the page; it must not move what you are looking at.
+  const refreshed = await js(mt, `(async () => { const s = document.getElementById('mt-scroll'); s.scrollLeft = 200; const was = [s.scrollLeft, s.scrollWidth];
+    await Meetings.show(); return { was, now: [s.scrollLeft, s.scrollWidth] }; })()`);
+  check('tracks: a refresh keeps the zoom and the place', JSON.stringify(refreshed.was) === JSON.stringify(refreshed.now), JSON.stringify(refreshed));
+
+  // An hour-long call must not put every bar of every line on the page.
+  const hour = await js(mt, `(() => {
+    const d = Meetings.state.day, t0 = d.meetings[0].startedAt;
+    const lines = Array.from({ length: 700 }, (_, i) => ({ clock: '0:' + String(Math.floor(i * 5 / 60)).padStart(2, '0') + ':' + String(i * 5 % 60).padStart(2, '0'), speaker: i % 2 ? 'Me' : 'Speaker 2', text: 'one two three four five six' }));
+    const n = 36000, side = new Array(n).fill(0.5);
+    d.meetings.push({ file: 'hour', title: 'Hour', startedAt: t0, durationMs: 3600000, mode: null, lines, audio: { rate: 10, startMs: 0, sides: { Me: side, Them: side } } });
+    Meetings.select('hour'); Meetings.zoomTo(30);
+    const t = performance.now(); Meetings.selectLine(650); const took = performance.now() - t;
+    const out = { took: Math.round(took), clips: document.querySelectorAll('#mt-lanes .clip').length, sel: document.querySelector('#mt-lanes .clip.sel')?.dataset.line };
+    d.meetings.pop(); Meetings.select("${mtSync}"); return out; })()`);
+  check('tracks: a long call draws only what is in sight', hour.clips > 0 && hour.clips < 60 && hour.sel === '650', JSON.stringify(hour));
+
+  // Seven voices at the default size: the transcript still has room, under one scrollbar.
+  const crowd = await js(mt, `(() => {
+    const d = Meetings.state.day;
+    const lines = Array.from({ length: 60 }, (_, i) => ({ clock: '0:0' + Math.floor(i / 12) + ':' + String(i * 5 % 60).padStart(2, '0'), speaker: i % 7 ? 'Speaker ' + (i % 7 + 1) : 'Me', text: 'one two three' }));
+    d.meetings.push({ file: 'crowd', title: 'Crowd', startedAt: d.meetings[0].startedAt, durationMs: 300000, mode: null, lines, audio: null });
+    Meetings.select('crowd');
+    const page = document.querySelector('.meetings'), body = document.getElementById('mt-body');
+    const out = { lanes: document.querySelectorAll('#mt-lanes .lane').length, over: page.scrollHeight - page.clientHeight, body: body.clientHeight };
+    d.meetings.pop(); Meetings.select("${mtSync}"); return out; })()`);
+  check('meetings: seven voices at the default size still fit, under one scrollbar', crowd.lanes === 7 && crowd.over <= 0 && crowd.body >= 150, JSON.stringify(crowd));
+
+  const strip = await js(mt, `({ bands: document.querySelectorAll('#mt-strip .band').length, marks: document.querySelectorAll('#mt-strip .mark').length,
+    on: [...document.querySelectorAll('#mt-strip .band.on')].map((b) => b.dataset.file), h: document.getElementById('mt-timeline').offsetHeight })`);
+  check('day strip: a block per meeting, a mark per dictation, the open one framed, and thin', strip.bands === 2 && strip.marks === 3 && strip.on.length === 1 && strip.on[0] === mtSync && strip.h <= 48, JSON.stringify(strip));
+
   const days = await js(mt, `(() => {
     const next = document.getElementById('mt-next').disabled;
     document.getElementById('mt-prev').click();
@@ -211,12 +285,12 @@ async function run() {
   const emptyDay = await js(mt, `(() => {
     const e = document.getElementById('mt-empty');
     return { nextDisabledOnNewest: ${days}, text: e && !e.hidden ? e.textContent.trim() : null,
-             lanes: [...document.querySelectorAll('#mt-lanes .lane')].map((l) => l.dataset.voice),
+             tracks: document.getElementById('mt-meeting').hidden, marks: document.querySelectorAll('#mt-strip .mark').length,
              next: document.getElementById('mt-next').disabled, side: document.getElementById('mt-side').hidden };
   })()`);
   check('meetings: the newest day has no next arrow', emptyDay.nextDisabledOnNewest === true, JSON.stringify(emptyDay));
-  check('meetings: a day with only dictations shows Me alone and a quiet empty state',
-    emptyDay.text === 'No meetings this day.' && JSON.stringify(emptyDay.lanes) === '["Me"]' && emptyDay.next === false && emptyDay.side, JSON.stringify(emptyDay));
+  check('meetings: a day with only dictations shows its marks and a quiet empty state',
+    emptyDay.text === 'No meetings this day.' && emptyDay.tracks && emptyDay.marks === 1 && emptyDay.next === false && emptyDay.side, JSON.stringify(emptyDay));
   // ---- Playback (the stub's segments are silence).
   const press = (k) => js(mt, `document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, code: ${JSON.stringify(k === ' ' ? 'Space' : k)}, bubbles: true, cancelable: true }))`);
   const playState = () => js(mt, `({ playing: document.getElementById('view-meetings').dataset.playing || null,
@@ -229,6 +303,11 @@ async function run() {
   const playing = await playState();
   check('playback: Space on a meeting with audio plays it and fetches its segments',
     playing.playing === 'true' && playing.calls.some((c) => c[0] === 'segments' && c[1] === mtSync) && playing.calls.some((c) => c[0] === 'segment' && c[1] === mtSync), JSON.stringify({ ...playing, calls: playing.calls.length }));
+  const headAt = () => js(mt, "document.getElementById('mt-playhead').getBoundingClientRect().left");
+  const h0 = await headAt();
+  await new Promise((r) => setTimeout(r, 900));
+  const h1 = await headAt();
+  check('playback: the playhead moves with the audio', h1 > h0, JSON.stringify({ h0, h1 }));
   await press(' ');
   await settle();
   const stopped = await playState();
@@ -275,12 +354,15 @@ async function run() {
     const page = document.querySelector('.mt-page').getBoundingClientRect();
     const side = document.getElementById('mt-side').getBoundingClientRect();
     const share = document.querySelector('.share-bar i');
-    return { pageBottom: Math.round(page.bottom), sideTop: Math.round(side.top), sideW: Math.round(side.width),
+    const body = document.getElementById('mt-body');
+    return { sideways: body.scrollWidth - body.clientWidth, hbar: body.offsetHeight - body.clientHeight, pageBottom: Math.round(page.bottom), sideTop: Math.round(side.top), sideW: Math.round(side.width),
              fill: share ? Math.round(share.getBoundingClientRect().width) : -1, track: share ? Math.round(share.parentElement.getBoundingClientRect().width) : -1,
+             over: document.querySelector('.meetings').scrollHeight - document.querySelector('.meetings').clientHeight,
              scrollW: document.querySelector('.meetings').scrollWidth, clientW: document.querySelector('.meetings').clientWidth };
   })()`);
   check('meetings: at 720 px the side panel moves below the transcript, nothing runs off the side',
     stack.sideTop >= stack.pageBottom && stack.sideW > 300 && stack.scrollW <= stack.clientW, JSON.stringify(stack));
+  check('meetings: at the smallest window there is one scrollbar, not two', stack.over <= 0 && stack.hbar === 0, JSON.stringify(stack));
   check('meetings: talk-share bars fill to their share', stack.fill > stack.track * 0.2, JSON.stringify(stack));
   mtNarrow.destroy();
 
