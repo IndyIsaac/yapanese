@@ -471,15 +471,22 @@ async function run() {
   slow.destroy();
   process.env.PALETTE_DELAY = '0';
 
-  // The status light: a lamp, not words, and never green when dictation would fail.
+  // The status light: a small black island in the bar, its dot green or red,
+  // a waveform while recording, and never green when dictation would fail.
   for (const theme of ['light', 'dark']) {
     const lw = await open(720, 480, theme);
+    // The dot fades between colours, and a hidden window draws no frames to
+    // run the fade, so each fade is skipped to its end before reading.
     const at = (ready, hook, mic, state) => js(lw, `(() => {
       window.applyMic?.(${mic}); applyReadiness({ ready: ${ready}, hook: ${hook} }); applyState({ state: '${state}' });
-      const s = document.getElementById('status'); const lens = s.querySelector('.led-lens'); const box = s.getBoundingClientRect();
-      const lit = lens && getComputedStyle(lens);
+      const s = document.getElementById('status'); const isl = s.querySelector('.island'); const box = s.getBoundingClientRect();
+      const dot = s.querySelector('.island-dot'); const wave = s.querySelector('.island-wave');
+      dot?.getAnimations().filter((a) => a.transitionProperty).forEach((a) => a.finish());
       return { light: s.dataset.light, text: s.innerText.trim(), title: s.title,
-        said: s.querySelector('.led')?.getAttribute('aria-label'), bg: lit?.backgroundImage, glow: lens && getComputedStyle(lens.parentElement).boxShadow,
+        said: isl?.getAttribute('aria-label'), bg: dot && getComputedStyle(dot).backgroundColor,
+        pill: isl && getComputedStyle(isl).backgroundColor, radius: isl && parseFloat(getComputedStyle(isl).borderTopLeftRadius),
+        h: isl && isl.getBoundingClientRect().height, wave: !!wave && getComputedStyle(wave).display !== 'none',
+        textColor: getComputedStyle(document.getElementById('status-text')).color,
         drag: getComputedStyle(s).getPropertyValue('-webkit-app-region'),
         fits: box.right <= document.querySelector('.lang-bar').getBoundingClientRect().left
           && box.left >= document.querySelector('.nav').getBoundingClientRect().right };
@@ -488,13 +495,16 @@ async function run() {
     const red = await at(false, true, true, 'idle');
     const off = await at(true, null, null, 'idle');
     const rec = await at(true, true, true, 'recording');
+    const busy = await at(true, true, true, 'transcribing');
     const noMic = await at(true, true, false, 'idle');
-    check(`${theme}: ready is a green light and no words`, green.light === 'green' && green.text === '' && green.said === 'Ready to dictate' && green.title === green.said, JSON.stringify(green));
-    check(`${theme}: not ready is a red light with the reason, even when idle`, red.light === 'red' && red.text === 'Setup needed' && red.bg !== green.bg && red.glow !== green.glow, JSON.stringify(red));
-    check(`${theme}: no microphone turns the light red`, noMic.light === 'red' && noMic.text === 'No microphone', JSON.stringify(noMic));
-    check(`${theme}: the light is unlit while starting`, off.light === 'off' && off.text === '' && off.bg !== green.bg && off.bg !== red.bg, JSON.stringify(off));
-    check(`${theme}: recording keeps the green light and says so`, rec.light === 'green' && rec.text === 'Recording', JSON.stringify(rec));
-    check(`${theme}: the light and its words fit the bar at 720 px`, [green, red, off, rec, noMic].every((x) => x.fits), '');
+    check(`${theme}: the light is a black pill`, green.pill === 'rgb(0, 0, 0)' && green.radius >= green.h / 2 && green.h >= 18 && green.h <= 26, JSON.stringify(green));
+    check(`${theme}: ready is a green dot and no words`, green.light === 'green' && green.text === '' && !green.wave && green.said === 'Ready to dictate' && green.title === green.said, JSON.stringify(green));
+    check(`${theme}: not ready is a red dot with the reason in white, even when idle`, red.light === 'red' && red.text === 'Setup needed' && red.bg !== green.bg && red.textColor === 'rgb(255, 255, 255)', JSON.stringify(red));
+    check(`${theme}: no microphone turns the dot red`, noMic.light === 'red' && noMic.text === 'No microphone', JSON.stringify(noMic));
+    check(`${theme}: the dot is unlit while starting`, off.light === 'off' && off.text === '' && off.bg !== green.bg && off.bg !== red.bg, JSON.stringify(off));
+    check(`${theme}: recording shows a waveform, not words`, rec.light === 'green' && rec.text === '' && rec.wave && rec.said === 'Recording', JSON.stringify(rec));
+    check(`${theme}: transcribing says so`, busy.light === 'green' && busy.text === 'Transcribing' && !busy.wave, JSON.stringify(busy));
+    check(`${theme}: the light and its words fit the bar at 720 px`, [green, red, off, rec, busy, noMic].every((x) => x.fits), '');
     // A drag region swallows the pointer, and with it the tooltip.
     check(`${theme}: the light can be hovered`, green.drag === 'no-drag', green.drag);
     lw.destroy();

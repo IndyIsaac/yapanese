@@ -150,7 +150,8 @@
   function statusLight({ ready, hook = null, mic = null, state = 'idle' } = {}) {
     const red = (word, title) => ({ light: 'red', word, title });
     if (!ready) return red('Setup needed', 'Not ready: setup is not finished');
-    if (state === 'recording') return { light: 'green', word: 'Recording', title: 'Recording' };
+    // The island's waveform says recording; words would only repeat it.
+    if (state === 'recording') return { light: 'green', word: '', title: 'Recording' };
     if (state === 'transcribing') return { light: 'green', word: 'Transcribing', title: 'Transcribing' };
     if (mic === false) return red('No microphone', 'Not ready: no microphone, or Windows is blocking access to it');
     if (hook === false) return red('Shortcut off', 'The keyboard shortcut is not working. Use the Record button, or restart Yapanese');

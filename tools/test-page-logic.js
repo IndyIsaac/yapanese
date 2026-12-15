@@ -101,12 +101,12 @@ test('the status light is green only when setup, the shortcut and a microphone a
   assert.equal(statusLight({ ...live, mic: null }).light, 'green');
 });
 
-test('the status light stays green, with a word, while it is working', () => {
+test('the status light stays green while it is working; the waveform says recording, a word says transcribing', () => {
   const live = { ready: true, hook: true, mic: true };
-  assert.deepEqual(statusLight({ ...live, state: 'recording' }), { light: 'green', word: 'Recording', title: 'Recording' });
+  assert.deepEqual(statusLight({ ...live, state: 'recording' }), { light: 'green', word: '', title: 'Recording' });
   assert.deepEqual(statusLight({ ...live, state: 'transcribing' }), { light: 'green', word: 'Transcribing', title: 'Transcribing' });
-  // Recording from the button works with the shortcut dead, and says so.
-  assert.equal(statusLight({ ...live, hook: false, state: 'recording' }).word, 'Recording');
+  // Recording from the button works with the shortcut dead, and stays green.
+  assert.deepEqual(statusLight({ ...live, hook: false, state: 'recording' }), { light: 'green', word: '', title: 'Recording' });
 });
 
 test('the status light is red with the reason when dictation would not work', () => {
