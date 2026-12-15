@@ -21,8 +21,11 @@
     <button data-view="setup" id="setup-tab">Setup<span class="nav-dot" id="setup-dot" hidden></span></button>
   </nav>
   <div class="status" id="status" data-state="idle" data-light="off">
-    <span id="status-text"></span>
-    <span class="led" role="img" aria-label="Starting…"><span class="led-lens"></span></span>
+    <span class="island" role="img" aria-label="Starting…">
+      <span id="status-text"></span>
+      <span class="island-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="island-dot"></span>
+    </span>
   </div>
   <span class="chips lang-bar" role="group" aria-label="Language">
     <button type="button" data-lang="en" aria-pressed="true">EN</button>

@@ -900,7 +900,7 @@ function renderLight() {
   statusEl.dataset.state = lastState;
   statusEl.dataset.light = light;
   statusEl.title = title;
-  statusEl.querySelector('.led').setAttribute('aria-label', title);
+  statusEl.querySelector('.island').setAttribute('aria-label', title);
   statusText.textContent = word;
 }
 

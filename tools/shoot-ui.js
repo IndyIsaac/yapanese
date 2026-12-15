@@ -52,7 +52,10 @@ async function run() {
         width: w, height: h, show: false, useContentSize: true,
         webPreferences: { preload: path.join(__dirname, 'ui-stub', 'preload.js'), contextIsolation: true },
       });
+      // A hidden window paints no frames of its own, so a colour fade never
+      // gets past its first colour in the picture. Pictures show end states.
       await win.loadFile(path.join(__dirname, '..', 'src', 'renderer', 'index.html'));
+      await win.webContents.insertCSS('*, *::before, *::after { transition: none !important; }');
       await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
       await wait(400);
       const base = `${theme}-${w}x${h}`;

@@ -134,70 +134,54 @@ input::placeholder { color: var(--text-3); }
 .nav button:hover { color: var(--ink); }
 .nav button[aria-current='true'] { color: var(--ink); border-bottom-color: var(--ink); }
 
-.status {
-  margin-left: auto;
-  display: flex; align-items: center; gap: 8px;
-  font: 400 11px 'Geist Mono', monospace; color: var(--dim);
+.status { margin-left: auto; display: flex; align-items: center; }
+
+/* The status light: a small black island, like the one that floats over the
+   screen while you dictate. Its dot is green when dictation works right now,
+   red when it would not (the reason in white beside it), and grey while the
+   app starts. While recording a waveform plays inside it. The red dot is a
+   warning lamp, the one exception to red meaning Thai. */
+.island {
+  --dot-green: #34c759; --dot-red: #ff3b30;
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px;
+  height: 22px; min-width: 40px; padding: 0 8px;
+  border-radius: 999px;
+  background: #000; color: #fff;
+  font: 600 11px/1 'Geist', system-ui, sans-serif; letter-spacing: -0.01em;
   white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
-
-/* The status light: a panel LED in a metal collar. Green means dictation
-   works right now, red means it would not, unlit means the app is starting.
-   Its red is a warning lamp, the one exception to red meaning Thai.
-   Recolour it by setting the four --led values. After the LED parts in
-   21st.dev/@vijayksingh/components/meter. */
-/* Registered as colours so the pulse fades between them instead of jumping. */
-@property --led-core { syntax: '<color>'; inherits: true; initial-value: transparent; }
-@property --led-body { syntax: '<color>'; inherits: true; initial-value: transparent; }
-@property --led-rim { syntax: '<color>'; inherits: true; initial-value: transparent; }
-@property --led-glow { syntax: '<color>'; inherits: true; initial-value: transparent; }
-.status {
-  --led-core: #a9aeb5; --led-body: #7d838b; --led-rim: #565b63; --led-glow: transparent;
-}
-.status[data-light='green'] { --led-core: #eafff0; --led-body: #35e07f; --led-rim: #067a3a; --led-glow: #19d46b; }
-.status[data-light='red']   { --led-core: #ffe9e2; --led-body: #ff4b36; --led-rim: #8f1409; --led-glow: #ff3a24; }
-.status[data-light='red'] #status-text { color: var(--ink); }
-
-/* The glow belongs to the collar, not the lens: it spills onto the bar from
-   behind the metal rather than over it. */
-.led {
-  --metal: conic-gradient(from 210deg, #8d949d, #f7f9fb 18%, #a4abb4 34%, #6d747d 52%, #dfe3e8 70%, #8d949d);
-  --metal-edge: rgba(0, 0, 0, 0.32);
+#status-text { color: #fff; }
+#status-text:empty { display: none; }
+.island-dot {
   flex: 0 0 auto;
-  width: 18px; height: 18px; border-radius: 50%;
-  display: grid; place-items: center;
-  background: var(--metal);
-  box-shadow:
-    inset 0 0 0 0.5px var(--metal-edge),
-    0 0 6px 1px var(--led-glow),
-    0 0 16px 4px color-mix(in srgb, var(--led-glow) 40%, transparent);
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #5b6168;
+  transition: background-color 300ms var(--ease), box-shadow 300ms var(--ease);
 }
-.led-lens {
-  position: relative;
-  width: 13px; height: 13px; border-radius: 50%;
-  background-image: radial-gradient(circle at 46% 58%, var(--led-core) 0 14%, var(--led-body) 52%, var(--led-rim) 100%);
-  box-shadow:
-    0 0 0 0.75px rgba(8, 12, 16, 0.78),
-    inset 0 -1px 1.5px rgba(0, 0, 0, 0.22);
-}
-/* The window reflected in the top of the glass. */
-.led-lens::after {
-  content: '';
-  position: absolute; left: 2.5px; top: 1px; width: 6.5px; height: 3.5px; border-radius: 50%;
-  background: linear-gradient(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.08));
-  transform: rotate(-14deg);
-}
-.status[data-light='green'][data-state='recording'] .led { animation: led-breathe 1.6s ease-in-out infinite; }
-.status[data-light='green'][data-state='transcribing'] .led { animation: led-breathe 0.9s ease-in-out infinite; }
-@keyframes led-breathe { 50% { --led-core: #7fe6a5; --led-body: #16a253; --led-rim: #05512a; --led-glow: transparent; } }
+.status[data-light='green'] .island-dot { background: var(--dot-green); box-shadow: 0 0 6px var(--dot-green); }
+.status[data-light='red'] .island-dot { background: var(--dot-red); box-shadow: 0 0 6px var(--dot-red); }
+
+.island-wave { display: none; align-items: center; gap: 2px; height: 10px; }
+.status[data-state='recording'] .island-wave { display: flex; }
+.island-wave i { width: 2px; height: 3px; border-radius: 1px; background: var(--dot-green); animation: island-wave 0.9s ease-in-out infinite; }
+.island-wave i:nth-child(1) { animation-delay: -0.2s; }
+.island-wave i:nth-child(2) { animation-delay: -0.5s; }
+.island-wave i:nth-child(3) { animation-delay: -0.1s; }
+.island-wave i:nth-child(4) { animation-delay: -0.7s; }
+.island-wave i:nth-child(5) { animation-delay: -0.35s; }
+@keyframes island-wave { 50% { height: 10px; } }
+.status[data-state='transcribing'] .island-dot { animation: island-think 1s ease-in-out infinite; }
+@keyframes island-think { 50% { opacity: 0.3; } }
+
 @media (prefers-color-scheme: dark) {
-  .led {
-    --metal: conic-gradient(from 210deg, #4a535b, #b9c2c9 18%, #5d666e 34%, #2a3137 52%, #8d979f 70%, #4a535b);
-    --metal-edge: rgba(0, 0, 0, 0.6);
-  }
-  .status[data-light='off'] { --led-core: #5a6168; --led-body: #3c4249; --led-rim: #22272c; }
+  .island { --dot-green: #30d158; --dot-red: #ff453a; box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14); }
 }
-@media (prefers-reduced-motion: reduce) { .status .led { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .island-wave i, .island-dot { animation: none !important; }
+  .island-wave i { height: 7px; }
+  .island-wave i:nth-child(odd) { height: 4px; }
+}
 
 /* ------------------------------------------------------------------ main */
 
