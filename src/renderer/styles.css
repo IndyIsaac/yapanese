@@ -766,15 +766,15 @@ select:focus { border-color: var(--ink); outline: none; }
 .mt-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .mt-ticks span:first-child { transform: none; }
 .mt-ticks span:last-child { transform: translateX(-100%); }
-.mt-strip { position: relative; height: 22px; border-bottom: 1px solid var(--rule); }
+.mt-strip { position: relative; isolation: isolate; height: 22px; border-bottom: 1px solid var(--rule); }
 .band {
   position: absolute; top: 5px; height: 11px; padding: 0; border: 0; border-radius: 3px; cursor: pointer;
   background: color-mix(in srgb, var(--dim) 55%, transparent);
 }
 .band:hover { background: var(--dim); }
-.band.on { background: var(--ink); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); z-index: 1; }
-/* A small block is still easy to hit. */
-.band::after { content: ''; position: absolute; inset: -5px -6px; }
+.band.on { background: var(--ink); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+/* A small block is still easy to hit; the extra room sits under its neighbours. */
+.band::after { content: ''; position: absolute; z-index: -1; inset: -5px -6px; }
 .mark { position: absolute; top: 8px; width: 2px; height: 5px; border-radius: 1px; background: var(--dim); }
 .mt-now { position: absolute; top: 18px; bottom: 0; width: 1px; background: var(--ink); pointer-events: none; }
 
@@ -783,7 +783,7 @@ select:focus { border-color: var(--ink); outline: none; }
 .mt-title { font: 400 28px/1.1 'Newsreader', serif; letter-spacing: -0.02em; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
 .mt-meta { flex: 1; font: 400 11.5px 'Geist Mono', monospace; color: var(--dim); white-space: nowrap; }
 .mt-empty { font: italic 400 20px 'Newsreader', serif; color: var(--dim); padding: 6px 0; }
-.mt-zoom { display: flex; align-self: center; border: 1px solid var(--rule); border-radius: 6px; background: var(--raise); overflow: hidden; }
+.mt-zoom { flex: none; display: flex; align-self: center; border: 1px solid var(--rule); border-radius: 6px; background: var(--raise); overflow: hidden; }
 .mt-zoom button {
   min-width: 30px; height: 26px; padding: 0 9px; border: 0; background: none;
   font: 500 12px 'Geist', sans-serif; color: var(--ink); cursor: pointer;

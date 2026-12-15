@@ -55,7 +55,8 @@
     if (token !== loading) return;
     state.date = date;
     state.day = day;
-    if (!day.meetings.some((m) => m.file === state.file)) {
+    const kept = day.meetings.some((m) => m.file === state.file);
+    if (!kept) {
       // The latest meeting first: right after one ends, that is the one you want.
       const latest = day.meetings.reduce((a, m) => (!a || m.startedAt > a.startedAt ? m : a), null);
       state.file = latest ? latest.file : null;
@@ -65,6 +66,7 @@
     const m = selected();
     state.line = m ? Math.max(0, Math.min(state.line, m.lines.length - 1)) : 0;
     render();
+    if (!kept) $('mt-body').scrollTop = 0;
   }
 
   function step(dir) {
@@ -142,11 +144,15 @@
 
   function renderTracks(m) {
     const same = view.m && view.m.file === m.file;
+    const w = $('mt-scroll').clientWidth;
+    view.colour = colours(state.day);
+    // The tab was left while this loaded: no width to lay out in. Opening it again redraws.
+    if (!w) { view.m = same ? m : null; return; }
     view.m = m;
     view.clips = L.clips(m);
-    view.colour = colours(state.day);
     view.ms = L.trackMs(m);
-    view.w = Math.max(1, $('mt-scroll').clientWidth);
+    view.w = w;
+    if (!same) view.head = 0;
     const spoke = new Set(m.lines.map((l) => l.speaker));
     view.voices = L.lanes({ meetings: [m] }).map((l) => l.voice).filter((v) => spoke.has(v));
     $('mt-scroll').parentElement.classList.toggle('many', view.voices.length >= MANY_VOICES);
@@ -306,6 +312,7 @@
     const run = { ctx: new AudioContext(), fromMs, file: m.file, queue: [], timer: 0, endMs: fromMs, pumping: false };
     playing = run;
     setPlaying(true);
+    toLine(true);
     const segs = await api.getMeetingSegments(m.file).catch(() => []);
     if (playing !== run) return;
     run.queue = (segs || []).filter((s) => s.offsetMs > fromMs - SEGMENT_MAX_MS).sort((a, b) => a.offsetMs - b.offsetMs);
@@ -350,11 +357,11 @@
     pump(run);
     const m = selected();
     if (!m || m.file !== run.file) return;
+    const seen = inSight(view.head);   // before a new line moves the playhead
     let i = state.line;
     while (i + 1 < m.lines.length && L.clockMs(m.lines[i + 1].clock) <= at) i++;
     if (i !== state.line) selectLine(i, false);
     // Follow the playhead, unless the tracks were scrolled away from it.
-    const seen = inSight(view.head);
     if (seen && !inSight(at / 1000)) scrollToSec(at / 1000);
     placeHead(Math.min(at, view.ms) / 1000);
   }
@@ -423,8 +430,10 @@
     renderStrip();
     if (!view.m) return;
     const whole = view.pps <= L.zoomLimits(view.ms, view.w).min;
+    const seen = inSight(view.head);
     view.w = Math.max(1, $('mt-scroll').clientWidth);
     zoomTo(whole ? 0 : view.pps, 0);
+    if (seen && !inSight(view.head)) scrollToSec(view.head);
   }).observe($('mt-timeline'));
 
   window.Meetings = { show, select, selectLine, zoomTo, play, stop, state };

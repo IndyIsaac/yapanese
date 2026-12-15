@@ -347,6 +347,52 @@ async function run() {
   check('playback: Space on a meeting without audio does nothing', quiet.playing === null && quiet.calls.length === before, JSON.stringify({ ...quiet, calls: quiet.calls.length, before }));
   mt.destroy();
 
+  // ---- Found in review. A fresh window, so it can be resized and left mid-load.
+  const mr = await open(940, 660, 'light');
+  await js(mr, "showView('meetings')");
+  await settle();
+  const near = await js(mr, `(() => {
+    const d = Meetings.state.day, t0 = d.meetings[0].startedAt, mk = (file, at) => ({ file, title: file, startedAt: t0 + at, durationMs: 120000, mode: null, audio: null, lines: [{ clock: '0:00:01', speaker: 'Me', text: 'hi' }] });
+    const was = d.meetings; d.meetings = [mk('first', 0), mk('second', 240000)]; Meetings.select('second');
+    const hit = (f) => { const r = document.querySelector('.band[data-file="' + f + '"]').getBoundingClientRect(); return document.elementFromPoint(r.left + 1.5, r.top + r.height / 2)?.dataset.file; };
+    const a = [hit('first'), hit('second')]; Meetings.select('first'); const b = [hit('first'), hit('second')];
+    d.meetings = was; Meetings.select("${mtSync}"); return { a, b }; })()`);
+  check('day strip: each of two close meetings answers to its own block', near.a[0] === 'first' && near.b[0] === 'first' && near.a[1] === 'second' && near.b[1] === 'second', JSON.stringify(near));
+  const bare = await js(mr, `(() => {
+    const d = Meetings.state.day; Meetings.selectLine(20);
+    d.meetings.push({ file: 'bare', title: 'A very long title somebody typed into the transcript by hand, which goes on and on for quite a while', startedAt: d.meetings[0].startedAt, durationMs: 60000, mode: null, audio: null, lines: [] });
+    Meetings.select('bare');
+    const bar = document.querySelector('.mt-bar').getBoundingClientRect(), plus = document.getElementById('mt-zoom-in').getBoundingClientRect();
+    const out = { head: document.getElementById('mt-playhead').getBoundingClientRect().left - document.getElementById('mt-canvas').getBoundingClientRect().left, plusW: Math.round(plus.width), inside: plus.right <= bar.right + 1 };
+    d.meetings.pop(); Meetings.select("${mtSync}"); return out; })()`);
+  check('tracks: a meeting with no lines starts its playhead at zero', Math.abs(bare.head) < 1, JSON.stringify(bare));
+  check('zoom: a long title leaves the buttons whole', bare.plusW >= 30 && bare.inside, JSON.stringify(bare));
+  const dayTop = await js(mr, `(async () => { const b = document.getElementById('mt-body'); b.scrollTop = 300; const was = b.scrollTop;
+    Meetings.state.file = 'gone'; await Meetings.show(); return { was, now: b.scrollTop }; })()`);
+  check('meetings: a newly opened meeting starts at the top of its transcript', dayTop.was > 0 && dayTop.now === 0, JSON.stringify(dayTop));
+  const headIn = () => js(mr, `(() => { const s = document.getElementById('mt-scroll').getBoundingClientRect(), p = document.getElementById('mt-playhead').getBoundingClientRect(); return p.left >= s.left - 1 && p.left <= s.right; })()`);
+  await js(mr, `Meetings.select("${mtSync}"); Meetings.zoomTo(30); document.getElementById('mt-scroll').scrollLeft = 4000; Meetings.play()`);
+  await settle();
+  check('playback: Play brings the playhead into view', await headIn());
+  // Two lines a second apart; put the right-hand edge at the second and play across it.
+  await js(mr, 'Meetings.stop()');
+  await js(mr, `(() => { const l = Meetings.state.day.meetings.find((m) => m.file === "${mtSync}").lines; const s = document.getElementById('mt-scroll');
+    l[11].clock = '0:01:53'; l[12].clock = '0:01:54'; Meetings.selectLine(11); s.scrollLeft = 114 * 30 - (s.clientWidth - 24) - 1; Meetings.play(); })()`);
+  await new Promise((r) => setTimeout(r, 2600));
+  const crossed = await js(mr, `({ line: Meetings.state.line, left: document.getElementById('mt-playhead').getBoundingClientRect().left - document.getElementById('mt-scroll').getBoundingClientRect().left, w: document.getElementById('mt-scroll').clientWidth })`);
+  check('playback: the tracks turn the page even when a line starts right at the edge', crossed.line >= 12 && crossed.left < crossed.w * 0.6, JSON.stringify(crossed));
+  await js(mr, `Meetings.stop(); Meetings.selectLine(11); (() => { const s = document.getElementById('mt-scroll'); s.scrollLeft = 113 * 30 - (s.clientWidth - 60); })()`);
+  mr.setContentSize(730, 660);
+  for (let i = 0; i < 20 && (await js(mr, 'innerWidth')) > 740; i++) await settle();
+  await mr.webContents.capturePage();   // a hidden window only reports a resize when it draws
+  await settle();
+  check('tracks: narrowing the window keeps the playhead in sight', await headIn());
+  const away = await js(mr, `(async () => { const p = Meetings.state; Meetings.select(p.day.meetings.find((m) => m.file !== "${mtSync}").file);
+    p.file = "${mtSync}"; const loading = Meetings.show(); showView('today'); await loading; showView('meetings'); await new Promise((r) => setTimeout(r, 200));
+    const s = document.getElementById('mt-scroll'); return { all: s.scrollWidth, view: s.clientWidth }; })()`);
+  check('zoom: leaving the tab while a day loads does not reopen it at Fit', away.all > away.view * 1.5, JSON.stringify(away));
+  mr.destroy();
+
   const mtNarrow = await open(720, 480, 'dark');
   await js(mtNarrow, "showView('meetings')");
   await settle();
