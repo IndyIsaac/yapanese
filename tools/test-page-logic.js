@@ -6,7 +6,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay,
+  splitRuns, renderWords, dayKey, groupByDay, dayHeadline, wordStats, shouldOfferThai, isNewDay, statusLight,
 } = require('../src/renderer/page-logic');
 
 let failed = 0;
@@ -92,6 +92,41 @@ test('isNewDay is true only when the local day moved on since the last draw', ()
   assert.equal(isNewDay('2026-12-14', now), false);
   assert.equal(isNewDay('2026-12-13', now), true);
   assert.equal(isNewDay(null, now), true);
+});
+
+test('the status light is green only when setup, the shortcut and a microphone are all there', () => {
+  const live = { ready: true, hook: true, mic: true, state: 'idle' };
+  assert.deepEqual(statusLight(live), { light: 'green', word: '', title: 'Ready to dictate' });
+  // The microphone list arrives last, so not knowing yet is not a fault.
+  assert.equal(statusLight({ ...live, mic: null }).light, 'green');
+});
+
+test('the status light stays green, with a word, while it is working', () => {
+  const live = { ready: true, hook: true, mic: true };
+  assert.deepEqual(statusLight({ ...live, state: 'recording' }), { light: 'green', word: 'Recording', title: 'Recording' });
+  assert.deepEqual(statusLight({ ...live, state: 'transcribing' }), { light: 'green', word: 'Transcribing', title: 'Transcribing' });
+  // Recording from the button works with the shortcut dead, and says so.
+  assert.equal(statusLight({ ...live, hook: false, state: 'recording' }).word, 'Recording');
+});
+
+test('the status light is red with the reason when dictation would not work', () => {
+  const live = { ready: true, hook: true, mic: true, state: 'idle' };
+  const red = (over) => {
+    const s = statusLight({ ...live, ...over });
+    assert.equal(s.light, 'red');
+    assert.ok(s.title.length > 20, s.title);
+    return s.word;
+  };
+  assert.equal(red({ ready: false }), 'Setup needed');
+  assert.equal(red({ mic: false }), 'No microphone');
+  assert.equal(red({ hook: false }), 'Shortcut off');
+  // The first thing to fix is the one named.
+  assert.equal(red({ ready: false, mic: false, hook: false }), 'Setup needed');
+});
+
+test('the status light is unlit until the shortcut is listening', () => {
+  assert.deepEqual(statusLight({ ready: true, hook: null, mic: null, state: 'idle' }), { light: 'off', word: '', title: 'Starting…' });
+  assert.equal(statusLight({ ready: false, hook: null, state: 'idle' }).light, 'red');
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

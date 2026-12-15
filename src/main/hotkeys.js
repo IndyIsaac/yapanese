@@ -17,7 +17,12 @@ const READY_TIMEOUT_MS = 5000;
 // A hook that dies repeatedly is broken, not unlucky; stop rather than spin.
 const MAX_RESPAWNS = 3;
 
-function create({ onStart, onFinish, onLockChanged, log = () => {} }) {
+function create({
+  onStart, onFinish, onLockChanged,
+  onListening = () => {}, // (ok) whenever the hook starts listening, fails to, or is given up on
+  log = () => {},
+  fork = (...args) => utilityProcess.fork(...args),
+}) {
   let child = null;
   let running = false;
   let stopping = false;
@@ -41,13 +46,14 @@ function create({ onStart, onFinish, onLockChanged, log = () => {} }) {
         for (const w of waiters) w({ ok: !!msg.ok, error: msg.error });
         break;
       }
+      case 'ready': onListening(!msg.error); break;
       case 'log': log(msg.line); break;
       default: break;
     }
   }
 
   function spawn() {
-    child = utilityProcess.fork(HOOK_SCRIPT, [], { serviceName: 'yapanese-hook' });
+    child = fork(HOOK_SCRIPT, [], { serviceName: 'yapanese-hook' });
     child.on('message', handle);
     child.on('exit', (code) => {
       child = null;
@@ -61,6 +67,7 @@ function create({ onStart, onFinish, onLockChanged, log = () => {} }) {
       if (respawns >= MAX_RESPAWNS) {
         running = false;
         log('hotkey: hook process died too many times, giving up');
+        onListening(false);
         return;
       }
       respawns++;

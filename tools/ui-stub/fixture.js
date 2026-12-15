@@ -41,6 +41,7 @@ const settings = {
 };
 
 const setupState = {
+  hook: true, // the shortcut is being listened for
   ready: true,
   recommended: 'cpu',
   engine: { installed: true, kind: 'cpu', release: 'b4938' },

@@ -95,9 +95,9 @@ const hudIsInflated = (b, form = hudForm) => hudGeometry.isInflated(b, form);
 let ready = false;
 
 async function refreshReadiness() {
-  const info = await setup.inspect();
+  const info = { ...(await setup.inspect()), hook: hookOk };
   ready = info.ready;
-  mainWindow?.webContents.send('readiness', { ready, setup: info });
+  mainWindow?.webContents.send('readiness', { ready, hook: hookOk });
   // The pill says what the app can do. An indicator that reads "Ready" on a
   // machine that cannot transcribe a word is worse than no indicator.
   hud?.webContents.send('readiness', { ready });
@@ -485,7 +485,14 @@ function toggleRecording() {
 // ---------------------------------------------------------------- hotkeys
 
 let hotkeys = null;
-let hookOk = false;
+/** Whether the shortcut is being listened for; null until the hook answers. */
+let hookOk = null;
+
+function setHookOk(ok) {
+  if (hookOk === ok) return;
+  hookOk = ok;
+  mainWindow?.webContents.send('readiness', { ready, hook: hookOk });
+}
 
 async function setupHotkeys() {
   hotkeys = hotkeysModule.create({
@@ -495,11 +502,12 @@ async function setupHotkeys() {
       hud?.webContents.send('lock', locked);
       log('hotkey: lock =', locked);
     },
+    onListening: setHookOk,
     log,
   });
 
   const res = await hotkeys.start(store.settings().combo);
-  hookOk = res.ok;
+  setHookOk(res.ok);
   return res;
 }
 

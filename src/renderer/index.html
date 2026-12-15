@@ -20,8 +20,9 @@
     <button data-view="settings">Settings</button>
     <button data-view="setup" id="setup-tab">Setup<span class="nav-dot" id="setup-dot" hidden></span></button>
   </nav>
-  <div class="status" id="status" data-state="idle">
-    <span class="dot"></span><span id="status-text">Ready</span><span class="offline">· on this PC</span>
+  <div class="status" id="status" data-state="idle" data-light="off">
+    <span id="status-text"></span>
+    <span class="led" role="img" aria-label="Starting…"><span class="led-lens"></span></span>
   </div>
   <span class="chips lang-bar" role="group" aria-label="Language">
     <button type="button" data-lang="en" aria-pressed="true">EN</button>

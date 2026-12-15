@@ -115,7 +115,8 @@ input::placeholder { color: var(--text-3); }
   -webkit-app-region: drag;
   user-select: none;
 }
-.bar .nav, .bar .chips { -webkit-app-region: no-drag; }
+/* The status light too: a drag region swallows the hover its tooltip needs. */
+.bar .nav, .bar .chips, .bar .status { -webkit-app-region: no-drag; }
 
 .wordmark { font: 500 17px/1 'Newsreader', serif; letter-spacing: -0.01em; }
 .wordmark i { color: var(--thai); }
@@ -135,19 +136,68 @@ input::placeholder { color: var(--text-3); }
 
 .status {
   margin-left: auto;
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 8px;
   font: 400 11px 'Geist Mono', monospace; color: var(--dim);
   white-space: nowrap;
 }
-.status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
-.status[data-state='recording'] .dot { background: var(--ink); animation: pulse 1.6s var(--ease) infinite; }
-/* Unfinished setup is not an idle state. */
-.status[data-ready='false'] .dot { background: var(--warn); }
-.status[data-ready='false'] #status-text { color: var(--warn); }
-.status[data-state='transcribing'] .dot { background: var(--ink); animation: pulse 1s var(--ease) infinite; }
-.status[data-state='idle'] .dot { background: var(--good); }
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-@media (max-width: 820px) { .status .offline { display: none; } }
+
+/* The status light: a panel LED in a metal collar. Green means dictation
+   works right now, red means it would not, unlit means the app is starting.
+   Its red is a warning lamp, the one exception to red meaning Thai.
+   Recolour it by setting the four --led values. After the LED parts in
+   21st.dev/@vijayksingh/components/meter. */
+/* Registered as colours so the pulse fades between them instead of jumping. */
+@property --led-core { syntax: '<color>'; inherits: true; initial-value: transparent; }
+@property --led-body { syntax: '<color>'; inherits: true; initial-value: transparent; }
+@property --led-rim { syntax: '<color>'; inherits: true; initial-value: transparent; }
+@property --led-glow { syntax: '<color>'; inherits: true; initial-value: transparent; }
+.status {
+  --led-core: #a9aeb5; --led-body: #7d838b; --led-rim: #565b63; --led-glow: transparent;
+}
+.status[data-light='green'] { --led-core: #eafff0; --led-body: #35e07f; --led-rim: #067a3a; --led-glow: #19d46b; }
+.status[data-light='red']   { --led-core: #ffe9e2; --led-body: #ff4b36; --led-rim: #8f1409; --led-glow: #ff3a24; }
+.status[data-light='red'] #status-text { color: var(--ink); }
+
+/* The glow belongs to the collar, not the lens: it spills onto the bar from
+   behind the metal rather than over it. */
+.led {
+  --metal: conic-gradient(from 210deg, #8d949d, #f7f9fb 18%, #a4abb4 34%, #6d747d 52%, #dfe3e8 70%, #8d949d);
+  --metal-edge: rgba(0, 0, 0, 0.32);
+  flex: 0 0 auto;
+  width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--metal);
+  box-shadow:
+    inset 0 0 0 0.5px var(--metal-edge),
+    0 0 6px 1px var(--led-glow),
+    0 0 16px 4px color-mix(in srgb, var(--led-glow) 40%, transparent);
+}
+.led-lens {
+  position: relative;
+  width: 13px; height: 13px; border-radius: 50%;
+  background-image: radial-gradient(circle at 46% 58%, var(--led-core) 0 14%, var(--led-body) 52%, var(--led-rim) 100%);
+  box-shadow:
+    0 0 0 0.75px rgba(8, 12, 16, 0.78),
+    inset 0 -1px 1.5px rgba(0, 0, 0, 0.22);
+}
+/* The window reflected in the top of the glass. */
+.led-lens::after {
+  content: '';
+  position: absolute; left: 2.5px; top: 1px; width: 6.5px; height: 3.5px; border-radius: 50%;
+  background: linear-gradient(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.08));
+  transform: rotate(-14deg);
+}
+.status[data-light='green'][data-state='recording'] .led { animation: led-breathe 1.6s ease-in-out infinite; }
+.status[data-light='green'][data-state='transcribing'] .led { animation: led-breathe 0.9s ease-in-out infinite; }
+@keyframes led-breathe { 50% { --led-core: #7fe6a5; --led-body: #16a253; --led-rim: #05512a; --led-glow: transparent; } }
+@media (prefers-color-scheme: dark) {
+  .led {
+    --metal: conic-gradient(from 210deg, #4a535b, #b9c2c9 18%, #5d666e 34%, #2a3137 52%, #8d979f 70%, #4a535b);
+    --metal-edge: rgba(0, 0, 0, 0.6);
+  }
+  .status[data-light='off'] { --led-core: #5a6168; --led-body: #3c4249; --led-rim: #22272c; }
+}
+@media (prefers-reduced-motion: reduce) { .status .led { animation: none !important; } }
 
 /* ------------------------------------------------------------------ main */
 
