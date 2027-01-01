@@ -30,7 +30,7 @@
     --ink: #e6ece9;
     --dim: #8b9996;
     --thai: #ff6a4d;
-    --amber: #f2b544;
+    --warn: #ff453a;
     width: 58px;
     height: 28px;
     overflow: hidden;
@@ -77,7 +77,8 @@
     background: var(--dim);
     transition: background 160ms ease;
   }
-  /* Red only ever means Thai, so recording is a white dot that breathes. */
+  /* Red is for Thai words and the warning dot, so recording is a white dot
+     that breathes. */
   .pill[data-state='recording'] .lamp {
     background: #fff;
     animation: ping 1.8s cubic-bezier(.22,1,.36,1) infinite;
@@ -93,7 +94,7 @@
   .pill[data-state='transcribing'] .lamp { background: var(--ink); animation: breathe 1.2s ease-in-out infinite; }
   .pill[data-state='done'] .lamp { display: none; }
   .pill[data-state='error'] .lamp,
-  .pill[data-ready='false'][data-state='idle'] .lamp { background: var(--amber); }
+  .pill[data-ready='false'][data-state='idle'] .lamp { background: var(--warn); }
   .pill[data-ready='false'][data-state='idle'] .lamp { animation: breathe 2.4s ease-in-out infinite; }
   @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
@@ -132,7 +133,8 @@
   .msg[hidden] { display: none; }
   .body:has(.msg:not([hidden])) .meter { display: none; }
   .pill[data-state='transcribing'] .msg { color: var(--dim); font-style: italic; }
-  .pill[data-state='error'] .msg { color: var(--amber); }
+  /* White, not red: red words on the island are Thai. */
+  .pill[data-state='error'] .msg { color: #fff; }
 
   /* Done: ✓, the first words of what was pasted, and how many there were. */
   .msg .tick { color: var(--ink); margin-right: 6px; }

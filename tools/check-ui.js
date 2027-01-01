@@ -143,11 +143,23 @@ async function run() {
       const writing = await js(hud, `(() => { setState('transcribing'); return document.getElementById('msg').textContent; })()`);
       check('island: processing reads "writing…"', writing === 'writing…', writing);
 
-      const amber = await js(hud, `(() => {
+      // The same red as the top bar's warning light; the words stay white,
+      // because red words on the island are Thai.
+      const error = await js(hud, `(() => {
+        __stub.emit('state', { state: 'idle', error: 'No speech heard' });
+        return new Promise((r) => setTimeout(r, 300)).then(() => {
+          const m = document.getElementById('msg');
+          return { text: m.textContent, lamp: getComputedStyle(document.querySelector('#pill .lamp')).backgroundColor, words: getComputedStyle(m).color };
+        });
+      })()`);
+      check('island: an error is a red dot', error.text === 'No speech heard' && error.lamp === 'rgb(255, 69, 58)', JSON.stringify(error));
+      check('island: the error words are white', error.text === 'No speech heard' && error.words === 'rgb(255, 255, 255)', JSON.stringify(error));
+
+      const unready = await js(hud, `(() => {
         setState('idle'); __stub.emit('readiness', { ready: false });
         return new Promise((r) => setTimeout(r, 300)).then(() => getComputedStyle(document.querySelector('#pill .lamp')).backgroundColor);
       })()`);
-      check('island: unfinished setup turns the dot amber', amber === 'rgb(242, 181, 68)', amber);
+      check('island: unfinished setup turns the dot red', unready === 'rgb(255, 69, 58)', unready);
     }
     hud.destroy();
   }

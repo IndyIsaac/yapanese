@@ -296,8 +296,8 @@ it.
 | done | ✓, the first words of what was pasted (Thai in red), the word count |
 
 A pasted result stays up for 2.5 seconds. A copied one leads with *Copied*
-and stays longer, because it is a job you still have to finish. Red only ever
-means Thai, so problems show as an amber dot and amber text instead.
+and stays longer, because it is a job you still have to finish. Red words are
+always Thai, so a problem shows as a red dot with the reason in white.
 
 The words appear after you let go, not while you speak: the engines write the
 text once the recording ends.
@@ -308,7 +308,7 @@ that has stopped working. It recedes into the desktop when you are not near
 it and comes forward when your pointer is. If it is genuinely in the way,
 turn it off in Settings and it shows only while dictating.
 
-An amber dot at rest means setup is unfinished, and dictation is refused until
+A red dot at rest means setup is unfinished, and dictation is refused until
 it is done.
 
 Transcripts live as plain JSON in `%APPDATA%\Yapanese` — readable, portable and

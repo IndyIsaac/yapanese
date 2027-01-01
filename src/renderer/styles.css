@@ -140,7 +140,8 @@ input::placeholder { color: var(--text-3); }
    screen while you dictate. Its dot is green when dictation works right now,
    red when it would not (the reason in white beside it), and grey while the
    app starts. While recording a waveform plays inside it. The red dot is a
-   warning lamp, the one exception to red meaning Thai. */
+   warning lamp, here and on the floating island: the one exception to red
+   meaning Thai. */
 .island {
   --dot-green: #34c759; --dot-red: #ff3b30;
   display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px;
