@@ -180,7 +180,7 @@ let ready = true;
  * It used to read "Ready" — a label the user reads once and then has to keep
  * looking at all day, and then a still waveform, which borrowed the one shape
  * that should mean "listening to you right now". What is left is a green light
- * and a microphone, in a badge small enough to forget about. An amber light
+ * and a microphone, in a badge small enough to forget about. A red light
  * means setup is unfinished; the setup window does the explaining.
  *
  * Whether the window then goes away is not decided here. The main process
@@ -668,7 +668,7 @@ api.on('hud:linger', ({ ms }) => {
   later(settle, Math.max(ms, lastLinger));
 });
 
-// Unfinished setup turns the lamp amber and stops the pill fading back, which
+// Unfinished setup turns the lamp red and stops the pill fading back, which
 // is all the pill needs to say — the setup window carries the detail.
 api.on('readiness', (info) => {
   ready = !!info.ready;

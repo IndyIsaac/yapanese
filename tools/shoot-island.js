@@ -22,7 +22,7 @@ const SHOTS = [
   ['done-english', 'wide', 'en', `__stub.emit('state', { state: 'idle', delivered: 'pasted', text: 'Can you push the rehearsal to Thursday? Let me know by tonight.' });`],
   ['copied', 'wide', 'en', `__stub.emit('state', { state: 'idle', delivered: 'copied', text: 'Draft reply: thanks for the deck.' });`],
   ['error', 'active', 'en', `__stub.emit('state', { state: 'idle', error: 'No speech heard' });`],
-  ['amber', 'rest', 'en', `__stub.emit('readiness', { ready: false });`],
+  ['not-ready', 'rest', 'en', `__stub.emit('readiness', { ready: false });`],
 ];
 
 async function run() {
